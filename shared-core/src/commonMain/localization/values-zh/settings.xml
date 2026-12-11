@@ -104,6 +104,10 @@
     <string name="user_blocking_description">屏蔽特定用户发布的内容，或由特定用户提出的问题</string>
     <string name="enable_topic_blocking">启用主题屏蔽</string>
     <string name="topic_blocking_description">屏蔽包含特定主题的内容</string>
+    <!-- change start -->
+    <string name="enable_pin_blocking">启用想法屏蔽</string>
+    <string name="pin_blocking_description">屏蔽首页推荐中的想法</string>
+    <!-- change end -->
     <string name="manage_blocklist">管理屏蔽列表</string>
     <string name="manage_blocklist_nlp_description">关键词与 NLP 短语可分别用于全部内容、问题或回答；另含用户、提问者和主题</string>
     <string name="manage_blocklist_description">关键词可分别用于全部内容、问题或回答；另含用户、提问者和主题</string>

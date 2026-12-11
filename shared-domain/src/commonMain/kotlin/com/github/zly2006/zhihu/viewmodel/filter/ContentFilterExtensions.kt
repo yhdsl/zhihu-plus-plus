@@ -44,6 +44,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.serialization.json.Json
 
+// change start
+const val ENABLE_PIN_BLOCKING_PREFERENCE_KEY = "enablePinBlocking"
+// change end
+
 class ForegroundReadFilterPipeline(
     private val settings: FeedFilterSettings,
     database: ContentFilterDatabase,
@@ -52,12 +56,29 @@ class ForegroundReadFilterPipeline(
     private val contentOpenEventDao = database.contentOpenEventDao()
     private val blockedFeedRecordDao = database.blockedFeedRecordDao()
 
-    suspend fun filter(items: List<FeedDisplayItem>): List<FeedDisplayItem> {
-        if (settings.reverseBlock || !settings.enableContentFilter) {
-            return items
+    // change start
+    suspend fun filter(items: List<FeedDisplayItem>, enablePinBlocking: Boolean): List<FeedDisplayItem> {
+        val candidates = if (enablePinBlocking) {
+            val (pinItems, otherItems) = items.partition { it.contentIdentity?.type == ContentType.PIN }
+            if (pinItems.isNotEmpty()) {
+                saveBlockedFeedRecords(
+                    blockedFeedRecordDao,
+                    pinItems.map { item ->
+                        item.toFilterableContent(item.resolveContentIdentity(), DataHolder.DummyContent) to "想法类型屏蔽"
+                    },
+                )
+            }
+            otherItems
+        } else {
+            items
         }
 
-        val itemIdentityPairs = items.map { item -> item to item.resolveContentIdentity() }
+        if (settings.reverseBlock || !settings.enableContentFilter) {
+            return candidates
+        }
+
+        val itemIdentityPairs = candidates.map { item -> item to item.resolveContentIdentity() }
+        // change end
         val viewedContentIds = contentFilterManager.getAlreadyViewedContentIds(
             itemIdentityPairs.map { (_, identity) -> identity.type to identity.id },
         )

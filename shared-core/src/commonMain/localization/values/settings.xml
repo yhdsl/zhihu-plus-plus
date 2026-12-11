@@ -104,6 +104,10 @@
     <string name="user_blocking_description">Block content by specific authors or questions asked by specific users</string>
     <string name="enable_topic_blocking">Enable topic blocking</string>
     <string name="topic_blocking_description">Block content containing specific topics</string>
+    <!-- change start -->
+    <string name="enable_pin_blocking">Enable pin blocking</string>
+    <string name="pin_blocking_description">Block pins in home recommendations</string>
+    <!-- change end -->
     <string name="manage_blocklist">Manage blocklist</string>
     <string name="manage_blocklist_nlp_description">Keywords and NLP phrases can target all content, questions, or answers. Also includes users, question authors, and topics</string>
     <string name="manage_blocklist_description">Keywords can target all content, questions, or answers. Also includes users, question authors, and topics</string>

@@ -35,6 +35,10 @@ import com.github.zly2006.zhihu.viewmodel.PaginationEnvironment
 import com.github.zly2006.zhihu.viewmodel.filter.ContentDetailProvider
 import com.github.zly2006.zhihu.viewmodel.filter.ContentFilterDatabase
 import com.github.zly2006.zhihu.viewmodel.filter.ContentFilterManager
+// change start
+import com.github.zly2006.zhihu.viewmodel.filter.ContentType
+import com.github.zly2006.zhihu.viewmodel.filter.ENABLE_PIN_BLOCKING_PREFERENCE_KEY
+// change start
 import com.github.zly2006.zhihu.viewmodel.filter.FeedDisplayFilterPipeline
 import com.github.zly2006.zhihu.viewmodel.filter.ForegroundReadFilterPipeline
 import com.github.zly2006.zhihu.viewmodel.filter.observeFeedFilterRuleChanges
@@ -127,7 +131,13 @@ abstract class HomeFeedStateViewModel(
             if (committedDisplayItems.isEmpty()) {
                 val displaySettings = FeedDisplaySettings(settings)
                 if (!displaySettings.reverseBlock) {
-                    preview(contentItems.filterNot { it.feed is AdvertisementFeed }.mapNotNull(displaySettings::applyQualityFilter), filterPolicyRevision)
+                    // change start
+                    val enablePinBlocking = settings.getBoolean(ENABLE_PIN_BLOCKING_PREFERENCE_KEY, false)
+                    val previewItems = contentItems.filterNot { item ->
+                        item.feed is AdvertisementFeed || (enablePinBlocking && item.contentIdentity?.type == ContentType.PIN)
+                    }.mapNotNull(displaySettings::applyQualityFilter)
+                    preview(previewItems, filterPolicyRevision)
+                    // change end
                 }
             }
             remoteHistory.awaitRecentPage()
@@ -138,7 +148,12 @@ abstract class HomeFeedStateViewModel(
                 val displaySettings = FeedDisplaySettings(settings)
                 val filterSettings = settings.toFeedFilterSettings()
                 val candidates = if (foreground) {
-                    ForegroundReadFilterPipeline(filterSettings, database).filter(contentItems.mapNotNull(displaySettings::applyQualityFilter))
+                    // change start
+                    ForegroundReadFilterPipeline(filterSettings, database).filter(
+                        items = contentItems.mapNotNull(displaySettings::applyQualityFilter),
+                        enablePinBlocking = settings.getBoolean(ENABLE_PIN_BLOCKING_PREFERENCE_KEY, false),
+                    )
+                    // change end
                 } else {
                     contentItems
                 }

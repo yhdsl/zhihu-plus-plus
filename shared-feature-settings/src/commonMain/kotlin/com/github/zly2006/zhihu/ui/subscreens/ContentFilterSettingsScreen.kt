@@ -73,6 +73,9 @@ import com.github.zly2006.zhihu.viewmodel.QUESTION_FOLLOWERS_THRESHOLD_PREFERENC
 import com.github.zly2006.zhihu.viewmodel.QualityFilterMode
 import com.github.zly2006.zhihu.viewmodel.VIDEO_FOLLOWERS_THRESHOLD_PREFERENCE_KEY
 import com.github.zly2006.zhihu.viewmodel.VIDEO_VOTE_THRESHOLD_PREFERENCE_KEY
+// change start
+import com.github.zly2006.zhihu.viewmodel.filter.ENABLE_PIN_BLOCKING_PREFERENCE_KEY
+// change end
 import com.github.zly2006.zhihu.viewmodel.readyValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -275,6 +278,17 @@ fun ContentFilterSettingsScreen(
                 onCheckedChange = { enableTopicBlocking = it },
                 settingKey = "enableTopicBlocking",
             )
+            // change start
+            var enablePinBlocking by rememberSetting(settings, ENABLE_PIN_BLOCKING_PREFERENCE_KEY, false)
+            SettingItemWithSwitch(
+                modifier = Modifier.testTag("contentFilterSettings:enablePinBlocking"),
+                title = { Text(SettingsStrings.enablePinBlocking) },
+                description = { Text(SettingsStrings.pinBlockingDescription) },
+                checked = enablePinBlocking,
+                onCheckedChange = { enablePinBlocking = it },
+                settingKey = ENABLE_PIN_BLOCKING_PREFERENCE_KEY,
+            )
+            // change end
             AnimatedVisibility(visible = enableTopicBlocking) {
                 ThresholdRow(
                     threshold = topicThreshold,

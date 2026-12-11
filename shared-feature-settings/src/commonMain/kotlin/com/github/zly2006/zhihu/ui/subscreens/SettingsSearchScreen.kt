@@ -104,6 +104,9 @@ import com.github.zly2006.zhihu.viewmodel.QUESTION_FOLLOWERS_THRESHOLD_PREFERENC
 import com.github.zly2006.zhihu.viewmodel.QualityFilterMode
 import com.github.zly2006.zhihu.viewmodel.VIDEO_FOLLOWERS_THRESHOLD_PREFERENCE_KEY
 import com.github.zly2006.zhihu.viewmodel.VIDEO_VOTE_THRESHOLD_PREFERENCE_KEY
+// change start
+import com.github.zly2006.zhihu.viewmodel.filter.ENABLE_PIN_BLOCKING_PREFERENCE_KEY
+// change end
 
 const val SETTINGS_SEARCH_BACK_BUTTON_TAG = "settings_search_back_button"
 
@@ -344,6 +347,18 @@ private fun buildSettingsSearchEntries(sharedMainNavigationBarAvailable: Boolean
     add(SettingsSearchEntry("recommend.enableKeywordBlocking", SettingsStrings.enableKeywordBlocking, SettingsSearchSection.Filtering, SettingsStrings.searchKeywordBlockingDescription, Account.RecommendSettings(setting = "enableKeywordBlocking"), searchAliases(SettingsSearchStrings::recommendEnableKeywordBlocking)))
     add(SettingsSearchEntry("recommend.enableUserBlocking", SettingsStrings.enableUserBlocking, SettingsSearchSection.Filtering, SettingsStrings.searchUserBlockingDescription, Account.RecommendSettings(setting = "enableUserBlocking"), searchAliases(SettingsSearchStrings::recommendEnableUserBlocking)))
     add(SettingsSearchEntry("recommend.enableTopicBlocking", SettingsStrings.enableTopicBlocking, SettingsSearchSection.Filtering, SettingsStrings.searchTopicBlockingDescription, Account.RecommendSettings(setting = "enableTopicBlocking"), searchAliases(SettingsSearchStrings::recommendEnableTopicBlocking)))
+    // change start
+    add(
+        SettingsSearchEntry(
+            id = "recommend.enablePinBlocking",
+            title = SettingsStrings.enablePinBlocking,
+            section = SettingsSearchSection.Filtering,
+            description = SettingsStrings.pinBlockingDescription,
+            destination = Account.RecommendSettings(setting = ENABLE_PIN_BLOCKING_PREFERENCE_KEY),
+            keywords = listOf("想法屏蔽", "pin", "类型屏蔽"),
+        ),
+    )
+    // change end
     add(SettingsSearchEntry("recommend.topicBlockingThreshold", SettingsStrings.topicBlockingThreshold, SettingsSearchSection.Filtering, SettingsStrings.searchTopicThresholdDescription, Account.RecommendSettings(setting = "topicBlockingThreshold"), searchAliases(SettingsSearchStrings::recommendTopicBlockingThreshold), requiresTopicBlocking))
     add(SettingsSearchEntry("recommend.blockZhihuAdPlatform", SettingsStrings.blockAdPlatform, SettingsSearchSection.Filtering, SettingsStrings.searchBlockAdsDescription, Account.RecommendSettings(setting = "blockZhihuAdPlatform"), searchAliases(SettingsSearchStrings::recommendBlockZhihuAdPlatform)))
     add(SettingsSearchEntry("recommend.blockZhihuSchool", SettingsStrings.blockZhihuSchool, SettingsSearchSection.Filtering, SettingsStrings.searchBlockSchoolDescription, Account.RecommendSettings(setting = "blockZhihuSchool"), searchAliases(SettingsSearchStrings::recommendBlockZhihuSchool)))
