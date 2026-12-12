@@ -1,0 +1,73 @@
+name: Android APK CI
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apks:
+    name: Build signed Full and Lite APKs
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Prepare build inputs
+        uses: ./.github/actions/setup-build-inputs
+
+      - name: Set up Rust for Android
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          target: aarch64-linux-android,x86_64-linux-android
+          cache-workspaces: rs-hf-tokenizer
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Install Android NDK
+        env:
+          NDK_VERSION: '29.0.14206865'
+        run: |
+          sdkmanager --install "ndk;$NDK_VERSION"
+          ndk_path="$ANDROID_HOME/ndk/$NDK_VERSION"
+          printf 'ANDROID_NDK_HOME=%s\nANDROID_NDK_ROOT=%s\n' "$ndk_path" "$ndk_path" >> "$GITHUB_ENV"
+
+      - name: Build and sign Release APKs
+        env:
+          signingKey: ${{ secrets.KEYSTORE_BASE64 }}
+          keyStorePassword: ${{ secrets.KEYSTORE_PASSWORD }}
+          keyAlias: ${{ secrets.KEY_ALIAS }}
+          keyPassword: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          signingKey="${signingKey//[[:space:]]/}"
+          if [[ -z "$signingKey" || -z "$keyStorePassword" || -z "$keyAlias" || -z "$keyPassword" ]]; then
+            echo '::error::Set KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD in Actions secrets.'
+            exit 1
+          fi
+          umask 077
+          trap 'rm -f app/zhihu.jks' EXIT
+          # Do not persist the signing configuration in Gradle's configuration cache.
+          bash ./gradlew :app:assembleFullRelease --no-daemon --no-configuration-cache --max-workers=2
+          bash ./gradlew :app:assembleLiteRelease --no-daemon --no-configuration-cache --max-workers=2
+
+      - name: Collect both signed APKs
+        run: |
+          mkdir -p "$RUNNER_TEMP/signed-apks"
+          cp app/build/outputs/apk/full/release/app-full-release.apk "$RUNNER_TEMP/signed-apks/zhihu++-full.apk"
+          cp app/build/outputs/apk/lite/release/app-lite-release.apk "$RUNNER_TEMP/signed-apks/zhihu++-lite.apk"
+
+      - name: Upload APKs to this run
+        uses: actions/upload-artifact@v7
+        with:
+          name: signed-android-apks-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signed-apks/*.apk
+          if-no-files-found: error
