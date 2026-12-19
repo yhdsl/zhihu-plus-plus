@@ -70,9 +70,9 @@ import com.github.zly2006.zhihu.navigation.LocalNavigator
 import com.github.zly2006.zhihu.navigation.Question
 import com.github.zly2006.zhihu.navigation.WriteAnswer
 import com.github.zly2006.zhihu.navigation.resolveContent
-import com.github.zly2006.zhihu.notification.rememberNotificationSettingsStore
 import com.github.zly2006.zhihu.runtime.account.rememberZhihuAccountStore
 import com.github.zly2006.zhihu.runtime.environment.rememberNotificationEnvironment
+import com.github.zly2006.zhihu.runtime.platform.rememberNotificationSettingsStore
 import com.github.zly2006.zhihu.runtime.platform.rememberUserMessageSink
 import com.github.zly2006.zhihu.ui.components.AppAlertDialog
 import com.github.zly2006.zhihu.ui.components.AppButton
@@ -93,6 +93,7 @@ import com.github.zly2006.zhihu.ui.components.rememberAppPageTitleBarScrollState
 import com.github.zly2006.zhihu.ui.components.rememberPageTurnTarget
 import com.github.zly2006.zhihu.ui.components.settingSkinIsMiuix
 import com.github.zly2006.zhihu.ui.state.rememberAccountCoroutineScope
+import com.github.zly2006.zhihu.util.twoDigitString
 import com.github.zly2006.zhihu.viewmodel.notification.MobileNotificationCategory
 import com.github.zly2006.zhihu.viewmodel.notification.NotificationTimelineViewModel
 import com.github.zly2006.zhihu.viewmodel.notification.shouldShowNotification
@@ -158,8 +159,9 @@ fun NotificationTimelineScreen(
         },
     ) { paddingValues ->
         AppPullToRefreshBox(
-            isRefreshing = viewModel.isLoadingFirstPage,
-            onRefresh = { viewModel.refresh(environment) },
+            isRefreshing = viewModel.isRefreshingByUser,
+            refreshEnabled = !viewModel.isLoading,
+            onRefresh = { viewModel.refreshByUser(environment) },
             modifier = Modifier.fillMaxSize().consumeWindowInsets(paddingValues),
             contentPadding = notificationListPadding(paddingValues),
             scrollState = listState,
@@ -418,9 +420,9 @@ private fun MobileNotificationTimelineItem.invitationTime(): String {
         .date
     val date = dateTime.date
     return when {
-        date == today -> "${dateTime.hour.toString().padStart(2, '0')}:${dateTime.minute.toString().padStart(2, '0')}"
+        date == today -> "${dateTime.hour.twoDigitString()}:${dateTime.minute.twoDigitString()}"
         date.toEpochDays() == today.toEpochDays() - 1 -> NotificationsStrings.yesterday
-        else -> "${date.month.number.toString().padStart(2, '0')}-${date.day.toString().padStart(2, '0')}"
+        else -> "${date.month.number.twoDigitString()}-${date.day.twoDigitString()}"
     }
 }
 

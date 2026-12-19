@@ -43,7 +43,6 @@ import com.hrm.markdown.parser.ast.Heading
 import com.hrm.markdown.parser.ast.Highlight
 import com.hrm.markdown.parser.ast.Image
 import com.hrm.markdown.parser.ast.InlineCode
-import com.hrm.markdown.parser.ast.InlineMath
 import com.hrm.markdown.parser.ast.KeyboardInput
 import com.hrm.markdown.parser.ast.Link
 import com.hrm.markdown.parser.ast.ListBlock
@@ -71,22 +70,20 @@ import io.ktor.util.PlatformUtils
 import com.fleeksoft.ksoup.nodes.Node as HtmlNode
 import com.hrm.markdown.parser.ast.Node as MarkdownNode
 
-private const val ZHIHU_EQUATION_URL_PREFIX = "https://www.zhihu.com/equation?tex="
-
 /** 每次转换独占目标文档及其脚注表，递归转换不依赖进程级解析状态。 */
 private class HtmlConversionContext(
     val document: Document,
     val noNativeBlock: Boolean,
 )
 
-/** 在解析器的树修改阶段展开 HTML，AST 由同一解析器发布。 */
+/** 输入是整篇 HTML，不是 Markdown。让 HRM 在空文档上运行后处理器并正式发布 AST。 */
 fun htmlToMdAst(
     html: String,
     noNativeBlock: Boolean = false,
 ): Document {
     val processor = ZhihuHtmlPostProcessor(html, noNativeBlock)
     val parser = MarkdownParser(MarkdownParserConfig(flavour = CommonMarkFlavour.with(processor)))
-    return parser.parse(html)
+    return parser.parse("")
 }
 
 private class ZhihuHtmlPostProcessor(
@@ -105,7 +102,6 @@ private class ZhihuHtmlPostProcessor(
             if (first != null) first.text(first.getWholeText().toSegmentSourceText())
         }
         val expanded = context.convertNodesToBlocks(source.body().childNodes())
-        document.clearChildren()
         expanded.forEach(document::appendChild)
         var selectionBlock = 0
 
@@ -255,8 +251,11 @@ private fun Element.isBlockBoundary(
     "table",
     "div",
     -> true
+
     "img" -> equationNode(this) is MathBlock
+
     "a" -> attr("class").contains("video-box")
+
     else -> false
 }
 
@@ -264,12 +263,14 @@ private fun HtmlConversionContext.convertElementToBlock(
     element: Element,
     inheritedPid: String?,
 ): List<MarkdownNode> = when (element.tagName().lowercase()) {
-    "h1", "h2", "h3", "h4", "h5", "h6" -> listOf(
-        Heading(level = element.tagName()[1].digitToInt()).apply {
-            blockAttributes = element.attributes().associate { it.key to it.value }
-            appendChildren(extractInlineChildren(element))
-        },
-    )
+    "h1", "h2", "h3", "h4", "h5", "h6" -> {
+        listOf(
+            Heading(level = element.tagName()[1].digitToInt()).apply {
+                blockAttributes = element.attributes().associate { it.key to it.value }
+                appendChildren(extractInlineChildren(element))
+            },
+        )
+    }
 
     "p" -> {
         fun Element.textWithOnlyWhitespace(): Boolean =
@@ -299,26 +300,42 @@ private fun HtmlConversionContext.convertElementToBlock(
         }
     }
 
-    "blockquote" -> listOf(
-        BlockQuote().apply {
-            blockAttributes = element.attributes().associate { it.key to it.value }
-            convertNodesToBlocks(element.childNodes(), element.attr("data-pid").ifBlank { inheritedPid }).forEach(::appendChild)
-        },
-    )
+    "blockquote" -> {
+        listOf(
+            BlockQuote().apply {
+                blockAttributes = element.attributes().associate { it.key to it.value }
+                convertNodesToBlocks(element.childNodes(), element.attr("data-pid").ifBlank { inheritedPid }).forEach(::appendChild)
+            },
+        )
+    }
 
-    "pre" -> listOf(createCodeBlock(element))
+    "pre" -> {
+        listOf(createCodeBlock(element))
+    }
 
-    "ul" -> listOf(createListBlock(element, ordered = false))
+    "ul" -> {
+        listOf(createListBlock(element, ordered = false))
+    }
 
-    "ol" -> listOf(createListBlock(element, ordered = true))
+    "ol" -> {
+        listOf(createListBlock(element, ordered = true))
+    }
 
-    "hr" -> listOf(ThematicBreak())
+    "hr" -> {
+        listOf(ThematicBreak())
+    }
 
-    "img" -> listOfNotNull(createBlockImage(element))
+    "img" -> {
+        listOfNotNull(createBlockImage(element))
+    }
 
-    "figure" -> listOfNotNull(createFigureBlock(element))
+    "figure" -> {
+        listOfNotNull(createFigureBlock(element))
+    }
 
-    "table" -> listOf(createTableBlock(element))
+    "table" -> {
+        listOf(createTableBlock(element))
+    }
 
     "div" -> {
         convertNodesToBlocks(element.childNodes(), element.attr("data-pid").ifBlank { inheritedPid })
@@ -332,7 +349,9 @@ private fun HtmlConversionContext.convertElementToBlock(
         }
     }
 
-    else -> emptyList()
+    else -> {
+        emptyList()
+    }
 }
 
 private fun createCodeBlock(element: Element): FencedCodeBlock {
@@ -425,7 +444,7 @@ private fun HtmlConversionContext.createFigureBlock(element: Element): MarkdownN
                 ?: image.attr("width").toIntOrNull(),
             imageHeight = image.attr("data-rawheight").toIntOrNull()
                 ?: image.attr("height").toIntOrNull(),
-            /** Figure 是叶节点，img. 前缀避免原图属性覆盖 figure 的 class/id。 */
+            // Figure 是叶节点，img. 前缀避免原图属性覆盖 figure 的 class/id。
             attributes = element.attributes().associate { it.key to it.value } +
                 image.attributes().associate { "img.${it.key}" to it.value },
         )
@@ -554,142 +573,37 @@ private fun HtmlConversionContext.extractInlineChildren(
 }
 
 private fun HtmlNode.hasInlineContent(): Boolean = when (this) {
-    is TextNode -> text().isNotBlank()
-    is Element -> when (tagName().lowercase()) {
-        "br" -> false
-        "img" -> extractEquationTex(this) != null || extractImageUrl(this::attr) != null
-        else -> childNodes().any { it.hasInlineContent() } || text().isNotBlank()
+    is TextNode -> {
+        text().isNotBlank()
     }
-    else -> false
+
+    is Element -> {
+        when (tagName().lowercase()) {
+            "br" -> false
+            "img" -> extractEquationTex(this) != null || extractImageUrl(this::attr) != null
+            else -> childNodes().any { it.hasInlineContent() } || text().isNotBlank()
+        }
+    }
+
+    else -> {
+        false
+    }
 }
 
 private fun HtmlNode.supportsSegmentHighlightFormat(): Boolean = when (this) {
-    is TextNode -> true
+    is TextNode -> {
+        true
+    }
+
     is Element -> {
         val supportedTag = tagName().lowercase() in SEGMENT_HIGHLIGHT_FORMAT_TAGS ||
             (tagName().equals("span", ignoreCase = true) && hasClass("highlight-wrap"))
         supportedTag && childNodes().all(HtmlNode::supportsSegmentHighlightFormat)
     }
-    else -> false
-}
 
-private fun extractEquationTex(imgElement: Element): String? = extractImageUrl(imgElement::attr)
-    ?.takeIf { it.startsWith(ZHIHU_EQUATION_URL_PREFIX) }
-    ?.let { Url(it).parameters["tex"].orEmpty() }
-    ?.takeIf { it.isNotBlank() }
-
-/** 超长公式超出原图 URL 与行内阅读预算，须作为可滚动的块级公式。 */
-private const val OVERLONG_FORMULA_SOURCE_LIMIT = 4096
-
-private fun Element.extractEquationNode(): MarkdownNode? = extractEquationTex(this)?.let { formula ->
-    if (
-        formula.length > OVERLONG_FORMULA_SOURCE_LIMIT ||
-        attr("eeimg") == "2" ||
-        formula.zhihuEquationSemantics().isDisplay
-    ) {
-        MathBlock(formula)
-    } else {
-        InlineMath(formula)
+    else -> {
+        false
     }
-}
-
-internal data class ZhihuEquationSemantics(
-    val isDisplay: Boolean,
-    val hasEquationTag: Boolean,
-)
-
-/** 知乎 MathJax 将顶层行分隔、tag 命令和 align 环境视为块级公式；矩阵内部换行仍为行内，原 TeX 不改写。 */
-internal fun String.zhihuEquationSemantics(): ZhihuEquationSemantics {
-    var index = 0
-    var groupDepth = 0
-    var isDisplay = false
-    var hasEquationTag = false
-    val environments = mutableListOf<String>()
-
-    fun skipIgnorable(start: Int): Int {
-        var cursor = start
-        while (cursor < length) {
-            when {
-                this[cursor].isWhitespace() -> cursor++
-                this[cursor] == '%' -> {
-                    cursor++
-                    while (cursor < length && this[cursor] != '\n' && this[cursor] != '\r') cursor++
-                }
-                else -> return cursor
-            }
-        }
-        return cursor
-    }
-
-    fun readEnvironmentName(start: Int): Pair<String, Int>? {
-        var cursor = skipIgnorable(start)
-        if (cursor >= length || this[cursor] != '{') return null
-        val nameStart = ++cursor
-        while (cursor < length && this[cursor] != '}') {
-            if (this[cursor] == '{') return null
-            cursor++
-        }
-        if (cursor >= length || cursor == nameStart) return null
-        return substring(nameStart, cursor) to cursor + 1
-    }
-
-    while (index < length) {
-        when (this[index]) {
-            '%' -> index = skipIgnorable(index)
-            '{' -> {
-                groupDepth++
-                index++
-            }
-            '}' -> {
-                if (groupDepth > 0) groupDepth--
-                index++
-            }
-            '\\' -> {
-                if (index + 1 < length && this[index + 1] == '\\') {
-                    val afterSeparator = index + 2
-                    if (groupDepth == 0 && environments.isEmpty()) {
-                        isDisplay = true
-                    }
-                    index = afterSeparator
-                    continue
-                }
-
-                var commandEnd = index + 1
-                if (commandEnd < length && this[commandEnd].isLetter()) {
-                    while (commandEnd < length && this[commandEnd].isLetter()) commandEnd++
-                } else if (commandEnd < length) {
-                    commandEnd++
-                }
-                val command = substring(index + 1, commandEnd)
-                if (command == "tag") {
-                    isDisplay = true
-                    hasEquationTag = true
-                }
-                if (command == "begin" || command == "end") {
-                    readEnvironmentName(commandEnd)?.let { (environment, afterEnvironment) ->
-                        if (
-                            command == "begin" &&
-                            groupDepth == 0 &&
-                            environments.isEmpty() &&
-                            (environment == "align" || environment == "align*")
-                        ) {
-                            isDisplay = true
-                        }
-                        if (command == "begin") {
-                            environments.add(environment)
-                        } else if (environments.lastOrNull() == environment) {
-                            environments.removeAt(environments.lastIndex)
-                        }
-                        index = afterEnvironment
-                        continue
-                    }
-                }
-                index = commandEnd
-            }
-            else -> index++
-        }
-    }
-    return ZhihuEquationSemantics(isDisplay, hasEquationTag)
 }
 
 private fun HtmlConversionContext.extractInlineNode(
@@ -707,147 +621,167 @@ private fun HtmlConversionContext.extractInlineNode(
         }
     }
 
-    is Element -> when (node.tagName().lowercase()) {
-        "strong", "b" -> listOf(
-            StrongEmphasis().apply { appendChildren(extractInlineChildren(node, segmentHighlightsEnabled)) },
-        )
-
-        "em", "i" -> listOf(
-            Emphasis().apply { appendChildren(extractInlineChildren(node, segmentHighlightsEnabled)) },
-        )
-
-        "del", "s", "strike" -> listOf(
-            Strikethrough().apply { appendChildren(extractInlineChildren(node, segmentHighlightsEnabled)) },
-        )
-
-        "mark" -> listOf(
-            Highlight(attributes = node.attributes().associate { it.key to it.value }).apply {
-                appendChildren(extractInlineChildren(node, segmentHighlightsEnabled))
-            },
-        )
-
-        "span" -> {
-            if (segmentHighlightsEnabled && node.hasClass("highlight-wrap")) {
+    is Element -> {
+        when (node.tagName().lowercase()) {
+            "strong", "b" -> {
                 listOf(
-                    /** 下划线由渲染器装饰槽绘制，不能再叠加 TextDecoration。 */
-                    Highlight(
-                        attributes = node.attributes().associate { it.key to it.value },
-                    ).apply {
-                        appendChildren(extractInlineChildren(node, segmentHighlightsEnabled))
-                    },
+                    StrongEmphasis().apply { appendChildren(extractInlineChildren(node, segmentHighlightsEnabled)) },
                 )
-            } else {
+            }
+
+            "em", "i" -> {
                 listOf(
-                    StyledText(attributes = node.attributes().associate { it.key to it.value }).apply {
+                    Emphasis().apply { appendChildren(extractInlineChildren(node, segmentHighlightsEnabled)) },
+                )
+            }
+
+            "del", "s", "strike" -> {
+                listOf(
+                    Strikethrough().apply { appendChildren(extractInlineChildren(node, segmentHighlightsEnabled)) },
+                )
+            }
+
+            "mark" -> {
+                listOf(
+                    Highlight(attributes = node.attributes().associate { it.key to it.value }).apply {
                         appendChildren(extractInlineChildren(node, segmentHighlightsEnabled))
                     },
                 )
             }
-        }
 
-        "sub" -> listOf(
-            Subscript(attributes = node.attributes().associate { it.key to it.value }).apply {
-                appendChildren(extractInlineChildren(node, segmentHighlightsEnabled))
-            },
-        )
-
-        "sup" -> {
-            if (node.attr("data-draft-type") == "reference") {
-                val index = node.attr("data-numero").toInt()
-                document.footnoteDefinitions[node.attr("data-numero")] = FootnoteDefinition(index.toString(), index).apply {
-                    appendChild(
-                        Paragraph().apply {
-                            appendChild(Text(node.attr("data-text")))
-                            val url = node.attr("data-url")
-                            if (url.isNotBlank()) {
-                                appendChild(
-                                    Link(destination = url).apply {
-                                        appendChild(Text(url))
-                                    },
-                                )
-                            }
+            "span" -> {
+                if (segmentHighlightsEnabled && node.hasClass("highlight-wrap")) {
+                    listOf(
+                        // 下划线由渲染器装饰槽绘制，不能再叠加 TextDecoration。
+                        Highlight(
+                            attributes = node.attributes().associate { it.key to it.value },
+                        ).apply {
+                            appendChildren(extractInlineChildren(node, segmentHighlightsEnabled))
+                        },
+                    )
+                } else {
+                    listOf(
+                        StyledText(attributes = node.attributes().associate { it.key to it.value }).apply {
+                            appendChildren(extractInlineChildren(node, segmentHighlightsEnabled))
                         },
                     )
                 }
-                listOf(FootnoteReference(index.toString(), index))
-            } else {
+            }
+
+            "sub" -> {
                 listOf(
-                    Superscript(attributes = node.attributes().associate { it.key to it.value }).apply {
+                    Subscript(attributes = node.attributes().associate { it.key to it.value }).apply {
                         appendChildren(extractInlineChildren(node, segmentHighlightsEnabled))
                     },
                 )
             }
-        }
 
-        "kbd" -> listOf(KeyboardInput(node.text()))
-
-        "code" -> listOf(InlineCode(node.text()))
-
-        "a" -> {
-            val href = node.attr("href")
-            listOf(
-                Link(
-                    destination = normalizeLinkDestination(href),
-                    title = node.attr("title").ifBlank { null },
-                    attributes = node.attributes().associate { it.key to it.value },
-                ).apply {
-                    appendChildren(
-                        extractInlineChildren(node, segmentHighlightsEnabled).ifEmpty {
-                            listOf(
-                                Text(node.text()),
-                            )
-                        },
-                    )
-                },
-            )
-        }
-
-        "br" -> listOf(HardLineBreak())
-
-        "img" -> {
-            val equation = node.extractEquationNode()
-            if (equation != null) {
-                listOf(equation)
-            } else {
-                extractImageUrl(node::attr)
-                    ?.let { url ->
-                        listOf(
-                            Image(
-                                destination = url,
-                                title = node.attr("title").ifBlank { null },
-                                imageWidth = node.attr("width").toIntOrNull(),
-                                imageHeight = node.attr("height").toIntOrNull(),
-                                attributes = node.attributes().associate { it.key to it.value },
-                            ).apply {
-                                node.attr("alt").takeIf { it.isNotBlank() }?.let {
+            "sup" -> {
+                if (node.attr("data-draft-type") == "reference") {
+                    val index = node.attr("data-numero").toInt()
+                    document.footnoteDefinitions[node.attr("data-numero")] = FootnoteDefinition(index.toString(), index).apply {
+                        appendChild(
+                            Paragraph().apply {
+                                appendChild(Text(node.attr("data-text")))
+                                val url = node.attr("data-url")
+                                if (url.isNotBlank()) {
                                     appendChild(
-                                        Text(it),
+                                        Link(destination = url).apply {
+                                            appendChild(Text(url))
+                                        },
                                     )
                                 }
                             },
                         )
-                    }.orEmpty()
+                    }
+                    listOf(FootnoteReference(index.toString(), index))
+                } else {
+                    listOf(
+                        Superscript(attributes = node.attributes().associate { it.key to it.value }).apply {
+                            appendChildren(extractInlineChildren(node, segmentHighlightsEnabled))
+                        },
+                    )
+                }
             }
-        }
 
-        else -> {
-            val children = extractInlineChildren(node, segmentHighlightsEnabled)
-            if (children.isNotEmpty()) {
-                children
-            } else {
-                node
-                    .text()
-                    .takeIf { it.isNotBlank() }
-                    ?.let {
-                        listOf(
-                            Text(it),
+            "kbd" -> {
+                listOf(KeyboardInput(node.text()))
+            }
+
+            "code" -> {
+                listOf(InlineCode(node.text()))
+            }
+
+            "a" -> {
+                val href = node.attr("href")
+                listOf(
+                    Link(
+                        destination = normalizeLinkDestination(href),
+                        title = node.attr("title").ifBlank { null },
+                        attributes = node.attributes().associate { it.key to it.value },
+                    ).apply {
+                        appendChildren(
+                            extractInlineChildren(node, segmentHighlightsEnabled).ifEmpty {
+                                listOf(
+                                    Text(node.text()),
+                                )
+                            },
                         )
-                    }.orEmpty()
+                    },
+                )
+            }
+
+            "br" -> {
+                listOf(HardLineBreak())
+            }
+
+            "img" -> {
+                val equation = node.extractEquationNode()
+                if (equation != null) {
+                    listOf(equation)
+                } else {
+                    extractImageUrl(node::attr)
+                        ?.let { url ->
+                            listOf(
+                                Image(
+                                    destination = url,
+                                    title = node.attr("title").ifBlank { null },
+                                    imageWidth = node.attr("width").toIntOrNull(),
+                                    imageHeight = node.attr("height").toIntOrNull(),
+                                    attributes = node.attributes().associate { it.key to it.value },
+                                ).apply {
+                                    node.attr("alt").takeIf { it.isNotBlank() }?.let {
+                                        appendChild(
+                                            Text(it),
+                                        )
+                                    }
+                                },
+                            )
+                        }.orEmpty()
+                }
+            }
+
+            else -> {
+                val children = extractInlineChildren(node, segmentHighlightsEnabled)
+                if (children.isNotEmpty()) {
+                    children
+                } else {
+                    node
+                        .text()
+                        .takeIf { it.isNotBlank() }
+                        ?.let {
+                            listOf(
+                                Text(it),
+                            )
+                        }.orEmpty()
+                }
             }
         }
     }
 
-    else -> emptyList()
+    else -> {
+        emptyList()
+    }
 }
 
 private fun normalizeLinkDestination(href: String): String =
@@ -866,213 +800,3 @@ private fun ContainerNode.appendChildren(children: List<MarkdownNode>) {
 }
 
 private val SEGMENT_HIGHLIGHT_FORMAT_TAGS = setOf("b", "strong", "i", "em", "br")
-
-fun zhihuHtmlToMarkdown(html: String): String = htmlToMdAst(html).toMarkdown().trim()
-
-fun Document.toMarkdown(): String {
-    val out = StringBuilder()
-    for (child in children) {
-        child.appendMarkdownBlock(out, orderedIndex = null)
-    }
-    return out.toString().trimEnd()
-}
-
-private fun MarkdownNode.appendMarkdownBlock(
-    out: StringBuilder,
-    orderedIndex: Int?,
-) {
-    when (this) {
-        is Heading -> {
-            val level = level.coerceIn(1, 6)
-            out.append("#".repeat(level)).append(" ")
-            appendMarkdownInline(out)
-            out.append("\n\n")
-        }
-
-        is Paragraph -> {
-            appendMarkdownInline(out)
-            out.append("\n\n")
-        }
-
-        is BlockQuote -> {
-            val content = buildString {
-                for (child in children) {
-                    child.appendMarkdownBlock(this, orderedIndex = null)
-                }
-            }.trimEnd()
-            val lines = content.lines()
-            for (line in lines) {
-                if (line.isBlank()) {
-                    out.append(">\n")
-                } else {
-                    out.append("> ").append(line).append("\n")
-                }
-            }
-            out.append("\n")
-        }
-
-        is FencedCodeBlock -> {
-            val lang = language.takeIf { it.isNotBlank() }
-            out.append("```")
-            if (lang != null) out.append(lang)
-            out.append("\n")
-            out.append(literal.trimEnd())
-            out.append("\n```\n\n")
-        }
-
-        is ListBlock -> {
-            for ((i, item) in children.filterIsInstance<ListItem>().withIndex()) {
-                val prefix =
-                    if (ordered) {
-                        "${startNumber + i}. "
-                    } else {
-                        "- "
-                    }
-                val itemContent = buildString {
-                    item.appendMarkdownListItem(this)
-                }.trimEnd()
-                val lines = itemContent.lines()
-                if (lines.isEmpty() || lines.all { it.isBlank() }) {
-                    out.append(prefix.trimEnd()).append("\n")
-                    continue
-                }
-                out.append(prefix).append(lines.first()).append("\n")
-                for (line in lines.drop(1)) {
-                    if (line.isBlank()) {
-                        out.append("\n")
-                    } else {
-                        out.append("  ").append(line).append("\n")
-                    }
-                }
-            }
-            out.append("\n")
-        }
-
-        is ThematicBreak -> out.append("---\n\n")
-
-        is MathBlock -> {
-            val tex = literal.trim()
-            out.append("$$").append(tex).append("$$\n\n")
-        }
-
-        is Figure -> {
-            val alt = caption.takeIf { it.isNotBlank() }.orEmpty()
-            out
-                .append("![")
-                .append(alt)
-                .append("](")
-                .append(imageUrl)
-                .append(")\n\n")
-        }
-
-        is Table -> {
-            appendMarkdownTable(out)
-            out.append("\n")
-        }
-
-        is FootnoteDefinition -> {
-            out.append("[^").append(index).append("]: ")
-            val content =
-                buildString {
-                    this@appendMarkdownBlock.appendMarkdownInline(this)
-                }.trim()
-            out.append(content).append("\n\n")
-        }
-
-        else -> {
-            if (this is ContainerNode) {
-                for (child in children) {
-                    child.appendMarkdownBlock(out, orderedIndex = orderedIndex)
-                }
-            }
-        }
-    }
-}
-
-private fun ListItem.appendMarkdownListItem(out: StringBuilder) {
-    val childBlocks = children
-    val child = childBlocks.singleOrNull()
-    if (child is Paragraph) {
-        child.appendMarkdownInline(out)
-        return
-    }
-    for (child in childBlocks) {
-        child.appendMarkdownBlock(out, orderedIndex = null)
-    }
-}
-
-private fun MarkdownNode.appendMarkdownInline(out: StringBuilder) {
-    when (this) {
-        is Text -> out.append(literal)
-        is StrongEmphasis -> out.append("**").also { children.forEach { it.appendMarkdownInline(out) } }.append("**")
-        is Emphasis -> out.append("*").also { children.forEach { it.appendMarkdownInline(out) } }.append("*")
-        is Strikethrough -> out.append("~~").also { children.forEach { it.appendMarkdownInline(out) } }.append("~~")
-        is Highlight -> children.forEach { it.appendMarkdownInline(out) }
-        is Subscript -> out.append("<sub>").also { children.forEach { it.appendMarkdownInline(out) } }.append("</sub>")
-        is Superscript -> out.append("<sup>").also { children.forEach { it.appendMarkdownInline(out) } }.append("</sup>")
-        is InlineCode -> out.append("`").append(literal).append("`")
-        is KeyboardInput -> out.append("<kbd>").append(literal).append("</kbd>")
-        is HardLineBreak -> out.append("\n")
-        is InlineMath -> out.append("$").append(literal.trim()).append("$")
-        is FootnoteReference -> out.append("[^").append(index).append("]")
-        is Link -> {
-            val text = buildString { children.forEach { it.appendMarkdownInline(this) } }.ifBlank { destination }
-            out
-                .append("[")
-                .append(text)
-                .append("](")
-                .append(destination)
-                .append(")")
-        }
-
-        is Image -> {
-            val alt = children.filterIsInstance<Text>().joinToString(separator = "") { it.literal }.ifBlank { "" }
-            out
-                .append("![")
-                .append(alt)
-                .append("](")
-                .append(destination)
-                .append(")")
-        }
-
-        else -> if (this is ContainerNode) children.forEach { it.appendMarkdownInline(out) }
-    }
-}
-
-private fun Table.appendMarkdownTable(out: StringBuilder) {
-    val head = children.filterIsInstance<TableHead>().singleOrNull()
-    val body = children.filterIsInstance<TableBody>().singleOrNull()
-    val allRows =
-        buildList {
-            head?.children?.filterIsInstance<TableRow>()?.let(::addAll)
-            body?.children?.filterIsInstance<TableRow>()?.let(::addAll)
-            if (head == null && body == null) addAll(children.filterIsInstance<TableRow>())
-        }
-    if (allRows.isEmpty()) return
-    val headerRow = allRows.first()
-    val headerCells = headerRow.children.filterIsInstance<TableCell>()
-    if (headerCells.isEmpty()) return
-    out.append("| ")
-    headerCells.forEach { cell ->
-        out.append(cell.inlineTextForTable()).append(" | ")
-    }
-    out.append("\n| ")
-    headerCells.forEach { _ ->
-        out.append("--- | ")
-    }
-    out.append("\n")
-    for (row in allRows.drop(1)) {
-        val cells = row.children.filterIsInstance<TableCell>()
-        if (cells.isEmpty()) continue
-        out.append("| ")
-        cells.forEach { cell ->
-            out.append(cell.inlineTextForTable()).append(" | ")
-        }
-        out.append("\n")
-    }
-}
-
-private fun TableCell.inlineTextForTable(): String =
-    buildString { this@inlineTextForTable.appendMarkdownInline(this) }
-        .replace(Regex("[\n\r]+"), " ")
-        .trim()

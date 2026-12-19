@@ -62,6 +62,7 @@ import kotlinx.serialization.json.JsonArray
 abstract class HomeFeedStateViewModel(
     protected val settings: SettingsStore,
     protected val database: ContentFilterDatabase,
+    protected val useAccountForFeed: Boolean,
     captureDiagnostics: Boolean = false,
 ) : BaseFeedViewModel() {
     private var diagnostics = if (captureDiagnostics) FeedDiagnostics() else null
@@ -129,39 +130,40 @@ abstract class HomeFeedStateViewModel(
         if (foreground) {
             // 空屏不能排在另一来源的慢过滤、历史或规则数据库之后。
             if (committedDisplayItems.isEmpty()) {
-                val displaySettings = FeedDisplaySettings(settings)
-                if (!displaySettings.reverseBlock) {
-                    // change start
-                    val enablePinBlocking = settings.getBoolean(ENABLE_PIN_BLOCKING_PREFERENCE_KEY, false)
-                    val previewItems = contentItems.filterNot { item ->
-                        item.feed is AdvertisementFeed || (enablePinBlocking && item.contentIdentity?.type == ContentType.PIN)
-                    }.mapNotNull(displaySettings::applyQualityFilter)
-                    preview(previewItems, filterPolicyRevision)
-                    // change end
+                // change start
+                val (displaySettings, enablePinBlocking) = settings.readBatch {
+                    FeedDisplaySettings(this) to getBoolean(ENABLE_PIN_BLOCKING_PREFERENCE_KEY, false)
                 }
+                if (!displaySettings.reverseBlock) {
+                    val previewItems = contentItems
+                        .filterNot { it.feed is AdvertisementFeed || (enablePinBlocking && it.contentIdentity?.type == ContentType.PIN) }
+                        .mapNotNull(displaySettings::applyQualityFilter)
+                    preview(previewItems, filterPolicyRevision)
+                }
+                // change end
             }
             remoteHistory.awaitRecentPage()
         }
         changes.withLock {
             while (requestIsCurrent(environment, generation, client)) {
                 val revision = filterPolicyRevision
-                val displaySettings = FeedDisplaySettings(settings)
-                val filterSettings = settings.toFeedFilterSettings()
                 val candidates = if (foreground) {
                     // change start
-                    ForegroundReadFilterPipeline(filterSettings, database).filter(
-                        items = contentItems.mapNotNull(displaySettings::applyQualityFilter),
-                        enablePinBlocking = settings.getBoolean(ENABLE_PIN_BLOCKING_PREFERENCE_KEY, false),
+                    val (display, filter, enablePinBlocking) = settings.readBatch {
+                        Triple(FeedDisplaySettings(this), toFeedFilterSettings(), getBoolean(ENABLE_PIN_BLOCKING_PREFERENCE_KEY, false))
+                    }
+                    val filtered = ForegroundReadFilterPipeline(filter, database).filter(
+                        items = contentItems.mapNotNull(display::applyQualityFilter),
+                        enablePinBlocking = enablePinBlocking,
                     )
                     // change end
+                    currentCoroutineContext().ensureActive()
+                    if (!requestIsCurrent(environment, generation, client)) return@withLock
+                    if (revision != filterPolicyRevision) continue
+                    preview(if (display.reverseBlock) emptyList() else filtered.filterNot { it.feed is AdvertisementFeed }, revision)
+                    filtered
                 } else {
                     contentItems
-                }
-                currentCoroutineContext().ensureActive()
-                if (!requestIsCurrent(environment, generation, client)) return@withLock
-                if (revision != filterPolicyRevision) continue
-                if (foreground) {
-                    preview(if (displaySettings.reverseBlock) emptyList() else candidates.filterNot { it.feed is AdvertisementFeed }, revision)
                 }
                 val policy = readHomeFeedFilterPolicy(settings, database)
                 val checked = FeedDisplayFilterPipeline(
@@ -175,13 +177,13 @@ abstract class HomeFeedStateViewModel(
                         }
                     },
                     contentDetailProvider = detailProvider ?: ContentDetailProvider { destination ->
-                        if (environment.isLoggedIn) environment.getOrFetchContentDetail(destination) else null
+                        if (useAccountForFeed && environment.isLoggedIn) environment.getOrFetchContentDetail(destination) else null
                     },
                 ).filter(candidates)
                 val contentKeys = contentItems.mapTo(hashSetOf()) { it.stableKey }
                 val checkedByKey = checked.associateBy { it.stableKey }
                 val filtered = items.mapNotNull { if (it.stableKey in contentKeys) checkedByKey[it.stableKey] else it }
-                val original = committedDisplayItems.toList()
+                val original = committedDisplayItems
                 val rechecked = if (!isRefreshPending && checkedFingerprint != policy.fingerprint) {
                     recheckHomeFeedItems(original, policy, database) { blocked ->
                         if (requestIsCurrent(environment, generation, client) && revision == filterPolicyRevision) {
@@ -241,7 +243,7 @@ abstract class HomeFeedStateViewModel(
             val revision = filterPolicyRevision
             val policy = readHomeFeedFilterPolicy(settings, database)
             if (checkedFingerprint == policy.fingerprint) return@withLock
-            val original = committedDisplayItems.toList()
+            val original = committedDisplayItems
             val filtered = recheckHomeFeedItems(original, policy, database) { blocked ->
                 if (requestIsCurrent(environment, generation, client) && revision == filterPolicyRevision) {
                     environment.showNlpBlockedMessage(blocked)

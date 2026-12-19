@@ -80,7 +80,7 @@ class RichEditorState(
 
     internal fun setReady(ready: Boolean) {
         isReady = ready
-        /** 卸载后无人消费命令，需终止快照并清空旧命令；通道保留供同一草稿重新挂载。 */
+        // 卸载后无人消费命令，需终止快照并清空旧命令；通道保留供同一草稿重新挂载。
         if (!ready) {
             snapshots.forEach { it.completeExceptionally(IllegalStateException(ContentStrings.richEditorClosed)) }
             while (true) {
@@ -111,8 +111,6 @@ internal sealed interface RichEditorCommand {
         val result: CompletableDeferred<String>,
     ) : RichEditorCommand
 }
-
-expect val isRichEditorSupported: Boolean
 
 @Composable
 expect fun WriteContentRichEditor(

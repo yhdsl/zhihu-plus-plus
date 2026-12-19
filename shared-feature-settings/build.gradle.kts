@@ -30,7 +30,10 @@ plugins {
 }
 
 kotlin {
-    android { namespace = "com.github.zly2006.zhihu.feature.settings" }
+    android {
+        namespace = "com.github.zly2006.zhihu.feature.settings"
+        androidResources { enable = true }
+    }
     jvm()
     configureAppleTargets()
     applyDefaultHierarchyTemplate()
@@ -46,6 +49,7 @@ kotlin {
             implementation(project(":shared-editor"))
             implementation(project(":shared-reading"))
             implementation(project(":shared-runtime"))
+            implementation(project(":shared-updater"))
             implementation(libs.jb.compose.runtime)
             implementation(libs.jb.compose.foundation)
             implementation(libs.material3)
@@ -78,6 +82,9 @@ kotlin {
         jvmMain.dependencies {
             implementation(libs.dbus.java.core)
             implementation(libs.zxing.core)
+        }
+        findByName("nativeMain")?.dependencies {
+            implementation(libs.atomicfu)
         }
         jvmTest.dependencies {
             implementation(project(":shared-local-db"))

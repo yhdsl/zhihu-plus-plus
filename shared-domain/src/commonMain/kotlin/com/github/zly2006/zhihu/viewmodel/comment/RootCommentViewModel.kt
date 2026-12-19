@@ -41,6 +41,7 @@ import com.github.zly2006.zhihu.util.SegmentHighlightSpan
 import com.github.zly2006.zhihu.viewmodel.CommentItem
 import com.github.zly2006.zhihu.viewmodel.PaginationEnvironment
 import com.github.zly2006.zhihu.viewmodel.ZhihuApiEnvironment
+import com.github.zly2006.zhihu.viewmodel.decodePaging
 import io.ktor.client.HttpClient
 import io.ktor.http.Url
 import io.ktor.http.encodeURLParameter
@@ -108,11 +109,19 @@ class RootCommentViewModel(
     private var confirmedTotalCount by mutableStateOf<Int?>(null)
     private var sentenceTotal by mutableStateOf<SentenceTotal?>(null)
     private val sentenceContent = when (content) {
-        is Article -> content.type to content.id
-        is SegmentCommentHolder -> content.contentId.toLongOrNull()?.takeIf { content.segmentId.isNotBlank() }?.let { id ->
-            ArticleType.entries.firstOrNull { it.toString() == content.contentType.removeSuffix("s") }?.let { it to id }
+        is Article -> {
+            content.type to content.id
         }
-        else -> null
+
+        is SegmentCommentHolder -> {
+            content.contentId.toLongOrNull()?.takeIf { content.segmentId.isNotBlank() }?.let { id ->
+                ArticleType.entries.firstOrNull { it.toString() == content.contentType.removeSuffix("s") }?.let { it to id }
+            }
+        }
+
+        else -> {
+            null
+        }
     }
 
     var rootPageReady by mutableStateOf(false)
@@ -195,18 +204,14 @@ class RootCommentViewModel(
             val segId = segmentFallbackIds.elementAt(cursor)
             val url = lastPaging?.next ?: "$segmentPath?segment_id=${segId.encodeURLParameter()}&limit=20&offset=&order_by=$orderBy"
             val segmentIds = Url(url).parameters.getAll("segment_id")
-            val sameSegmentPage = url.substringBefore("?") == segmentPath && (segmentIds == listOf(segId) || segmentIds == null && lastPaging != null)
+            val sameSegmentPage = url.substringBefore("?") == segmentPath && (segmentIds == listOf(segId) || (segmentIds == null && lastPaging != null))
             if (!visited.add(url)) throw DisplayFailure { DomainStrings.segmentStalled }
             val json = environment.fetchCommentJson(url, include) ?: throw DisplayFailure { DomainStrings.segmentCommentsFailed }
             currentCoroutineContext().ensureActive()
             if (generation != pagingGeneration || environment.httpClient() !== client) return
             val data = json["data"] as? JsonArray ?: throw DisplayFailure { DomainStrings.segmentMissingData }
             val rawPaging = json["paging"] as? JsonObject ?: throw DisplayFailure { DomainStrings.segmentMissingPaging }
-            val terminal = rawPaging["is_end"] == JsonPrimitive(true)
-            val paging = ZhihuJson.decodeJson<ZhihuPaging>(
-                if (terminal && "next" !in rawPaging) JsonObject(rawPaging + ("next" to JsonPrimitive(""))) else rawPaging,
-            )
-            if (!paging.isEnd && (paging.next.isBlank() || paging.next == url)) throw DisplayFailure { DomainStrings.segmentStalled }
+            val paging = rawPaging.decodeSegmentPaging(url)
             val decoded = decodePage(environment, data)
             val previousCount = if (isRefreshPending) 0 else allData.size
             currentCoroutineContext().ensureActive()
@@ -244,7 +249,7 @@ class RootCommentViewModel(
                     ?.takeIf { it >= 0 }
                     ?.let { confirmedTotalCount = it }
             }
-            if (article is SegmentCommentHolder || sentenceOnly && isUsingSegmentFallback) {
+            if (article is SegmentCommentHolder || (sentenceOnly && isUsingSegmentFallback)) {
                 sentenceTotal?.let { it.minimum = maxOf(it.minimum, metadata.counts?.totalCounts ?: 0) }
             }
             if (!sentenceOnly && article is Article) {
@@ -269,7 +274,7 @@ class RootCommentViewModel(
             commit()
             sentenceTotal?.let { total ->
                 val rows = when {
-                    rawData.isEmpty() || !sentenceOnly && article !is SegmentCommentHolder -> 0
+                    rawData.isEmpty() || (!sentenceOnly && article !is SegmentCommentHolder) -> 0
                     !sentenceOnly && initialCommentId != null -> data.distinctBy { it.id }.size
                     else -> allData.size
                 }
@@ -356,18 +361,14 @@ class RootCommentViewModel(
                 json = environment.fetchCommentJson(url, include) ?: throw DisplayFailure { DomainStrings.segmentCommentsFailed }
                 currentCoroutineContext().ensureActive()
                 if (generation != pagingGeneration || !environment.accountClient.isCurrent || environment.httpClient() !== client) return
-                /** 全回答终止空态使用 data=null。 */
+                // 全回答终止空态使用 data=null。
                 data = when (val value = json["data"]) {
                     JsonNull -> JsonArray(emptyList())
                     is JsonArray -> value
                     else -> throw DisplayFailure { DomainStrings.segmentMissingData }
                 }
                 val rawPaging = json["paging"] as? JsonObject ?: throw DisplayFailure { DomainStrings.segmentMissingPaging }
-                val terminal = rawPaging["is_end"] == JsonPrimitive(true)
-                paging = ZhihuJson.decodeJson<ZhihuPaging>(
-                    if (terminal && "next" !in rawPaging) JsonObject(rawPaging + ("next" to JsonPrimitive(""))) else rawPaging,
-                )
-                if (!paging.isEnd && (paging.next.isBlank() || paging.next == url)) throw DisplayFailure { DomainStrings.segmentStalled }
+                paging = rawPaging.decodeSegmentPaging(url)
                 responseCounts(json)?.let { counts ->
                     total?.countChecked = true
                     counts.totalCounts?.takeIf { it >= sentenceCommentLowerBound && (it > 0 || data.isEmpty()) }?.let { count ->
@@ -512,4 +513,10 @@ class RootCommentViewModel(
         val commentItem = CommentItem(comment, clickTarget)
         return commentItem
     }
+}
+
+private fun JsonObject.decodeSegmentPaging(url: String): ZhihuPaging {
+    val paging = decodePaging(terminal = this["is_end"] == JsonPrimitive(true))
+    if (!paging.isEnd && (paging.next.isBlank() || paging.next == url)) throw DisplayFailure { DomainStrings.segmentStalled }
+    return paging
 }

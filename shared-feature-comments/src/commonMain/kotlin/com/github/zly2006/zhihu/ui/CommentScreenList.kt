@@ -52,7 +52,6 @@ import com.github.zly2006.zhihu.data.encodeStoredNavDestination
 import com.github.zly2006.zhihu.i18n.CommentsStrings
 import com.github.zly2006.zhihu.navigation.CommentHolder
 import com.github.zly2006.zhihu.navigation.NavDestination
-import com.github.zly2006.zhihu.platform.rememberImageGalleryOpener
 import com.github.zly2006.zhihu.runtime.platform.rememberSettingsStore
 import com.github.zly2006.zhihu.runtime.platform.rememberUserMessageSink
 import com.github.zly2006.zhihu.theme.LocalAppSkinTokens
@@ -74,6 +73,7 @@ import com.github.zly2006.zhihu.ui.components.emptyRefreshViewport
 import com.github.zly2006.zhihu.ui.components.pageTurnContentEndMarker
 import com.github.zly2006.zhihu.ui.components.pageTurnViewportWithGuide
 import com.github.zly2006.zhihu.ui.components.settingSkinIsMiuix
+import com.github.zly2006.zhihu.ui.platform.rememberImageGalleryOpener
 import com.github.zly2006.zhihu.viewmodel.CommentItem
 import com.github.zly2006.zhihu.viewmodel.PaginationEnvironment
 import com.github.zly2006.zhihu.viewmodel.comment.BaseCommentViewModel
@@ -98,9 +98,10 @@ internal fun CommentScreenList(
     actionChipColor: Color,
     actionChipIconColor: Color,
     onDeleteComment: (CommentItem) -> Unit,
-    /** 根评论列表里进入子评论，子评论列表里把这条设为回复对象。 */
-    onCommentClick: (CommentItem, CommentItem) -> Unit,
+    /** 根评论列表里进入子评论；子评论列表中仅在可回复时提供动作。 */
+    onCommentClick: ((CommentItem, CommentItem) -> Unit)?,
     onQuickReply: ((CommentItem, CommentItem) -> Unit)?,
+    onRefresh: () -> Unit = { viewModel.refresh(paginationEnvironment) },
     modifier: Modifier = Modifier,
 ) {
     val background = if (settingSkinIsMiuix()) LocalAppSkinTokens.current.surface else MaterialTheme.colorScheme.background
@@ -110,7 +111,7 @@ internal fun CommentScreenList(
         registerKeyboardRefresh = false,
         isRefreshing = viewModel.isRefreshing,
         refreshEnabled = !viewModel.isLoading,
-        onRefresh = { viewModel.refresh(paginationEnvironment) },
+        onRefresh = onRefresh,
         modifier = modifier.background(background),
         scrollState = activeListState.takeUnless { emptyRoot },
     ) { contentPadding ->
@@ -172,7 +173,7 @@ internal fun CommentScreenList(
                                         actionChipIconColor = actionChipIconColor,
                                         onDeleteComment = onDeleteComment,
                                         onQuickReply = onQuickReply,
-                                        onChildCommentClick = { _, _ -> },
+                                        onChildCommentClick = null,
                                     )
                                     if (isEmpty && errorMessage == null) {
                                         EmptyCommentListContent(viewModel, CommentsStrings.noReplies, Modifier.fillMaxWidth())
@@ -242,7 +243,7 @@ internal fun CommentScreenList(
 
 @Composable
 private fun EmptyCommentListContent(viewModel: BaseCommentViewModel, emptyText: String, modifier: Modifier) {
-    /** 首帧和自动续读非终止空页之间，isLoading 都可能为 false。 */
+    // 首帧和自动续读非终止空页之间，isLoading 都可能为 false。
     if (viewModel.isEnd) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Text(viewModel.commentClosedMessage ?: emptyText)

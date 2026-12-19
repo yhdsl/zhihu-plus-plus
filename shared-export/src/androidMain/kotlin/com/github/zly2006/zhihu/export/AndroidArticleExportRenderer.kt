@@ -51,8 +51,10 @@ internal class AndroidArticleExportRenderer(
     private val context: Context,
     private val accountClient: ZhihuAccountClient,
 ) {
+    /** [viewportWidthCss] 为排版视口的 CSS 宽度，与屏幕宽度无关，各设备导出的每行字数一致。 */
     suspend fun prepareExportWebView(
         htmlContent: String,
+        viewportWidthCss: Int,
         timeoutMs: Long,
     ): AndroidPreparedExportWebView {
         val mainHandler = Handler(Looper.getMainLooper())
@@ -72,7 +74,8 @@ internal class AndroidArticleExportRenderer(
                 suspendCancellableCoroutine { continuation ->
                     val webView = createExportWebView()
                     pendingWebView = webView
-                    val viewportWidthPx = context.resources.displayMetrics.widthPixels
+                    val viewportWidthPx = (viewportWidthCss * context.resources.displayMetrics.density)
+                        .roundToInt()
                         .coerceAtLeast(1)
                     var timeoutRunnable = Runnable {}
 
@@ -177,7 +180,7 @@ internal class AndroidArticleExportRenderer(
                 }
             }
         } catch (error: Throwable) {
-            /** resume 和 withContext 返回可取消；未移交的 WebView 仍须回收。 */
+            // resume 和 withContext 返回可取消；未移交的 WebView 仍须回收。
             withContext(NonCancellable) {
                 runCatching {
                     withContext(Dispatchers.Main) {

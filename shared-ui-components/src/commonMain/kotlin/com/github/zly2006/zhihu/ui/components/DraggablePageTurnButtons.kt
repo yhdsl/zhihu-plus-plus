@@ -23,13 +23,12 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
@@ -76,7 +75,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.github.zly2006.zhihu.i18n.WidgetsStrings
 import com.github.zly2006.zhihu.platform.SettingsStore
-import com.github.zly2006.zhihu.platform.isPageTurnSupported
 import com.github.zly2006.zhihu.runtime.platform.rememberSettingsStore
 import com.github.zly2006.zhihu.ui.platform.isSoftwareKeyboardVisible
 import com.github.zly2006.zhihu.ui.rememberObservedSetting
@@ -228,15 +226,18 @@ private fun PageTurnTargetRegistrationEffect(
     DisposableEffect(settings, target) {
         val subscription = settings.observeKeyChanges { key ->
             when (key) {
-                PREF_PAGE_TURN_PERCENT ->
+                PREF_PAGE_TURN_PERCENT -> {
                     target.pageTurnPercent = settings
                         .getInt(PREF_PAGE_TURN_PERCENT, DEFAULT_PAGE_TURN_PERCENT)
                         .coerceIn(50, 100)
-                PREF_SHOW_PAGE_TURN_GUIDE ->
+                }
+
+                PREF_SHOW_PAGE_TURN_GUIDE -> {
                     target.showGuide =
                         settings.getBoolean(PREF_SHOW_PAGE_TURN_GUIDE, DEFAULT_SHOW_PAGE_TURN_GUIDE).also { showGuide ->
                             if (!showGuide) target.guideLineOffset = null
                         }
+                }
             }
         }
         onDispose(subscription::close)
@@ -318,9 +319,11 @@ fun DraggablePageTurnButtons(
         defaultBottomGap = defaultBottomGap,
         edgeMargin = AppDimens.Space16,
     ) { draggableModifier ->
-        Column(modifier = draggableModifier) {
+        Column(
+            modifier = draggableModifier,
+            verticalArrangement = Arrangement.spacedBy(if (settingSkinIsMiuix()) AppDimens.Space12 else AppDimens.Space8),
+        ) {
             PageTurnButton(true, WidgetsStrings.pageUp, onPageUp, onJumpToTop, opacityFraction)
-            Spacer(modifier = Modifier.height(AppDimens.Space8))
             PageTurnButton(false, WidgetsStrings.pageDown, onPageDown, onJumpToBottom, opacityFraction)
         }
     }
@@ -381,7 +384,7 @@ fun PageTurnFab(
     val showFab by rememberObservedSetting(settings, PREF_SHOW_PAGE_TURN_FAB) {
         getBoolean(PREF_SHOW_PAGE_TURN_FAB, false)
     }
-    if (!isPageTurnSupported || !showFab || dispatcher.floatingTarget(pane, viewportTarget) == null || isSoftwareKeyboardVisible()) return
+    if (!showFab || dispatcher.floatingTarget(pane, viewportTarget) == null || isSoftwareKeyboardVisible()) return
 
     fun dispatch(command: PageTurnCommand) {
         dispatcher.floatingTarget(pane, viewportTarget)?.commands?.trySend(PageTurnRequest(command))
@@ -404,7 +407,7 @@ fun ContentEndMarker(modifier: Modifier = Modifier) {
     val visible by rememberObservedSetting(settings, PREF_SHOW_CONTENT_END_MARKER) {
         getBoolean(PREF_SHOW_CONTENT_END_MARKER, DEFAULT_SHOW_CONTENT_END_MARKER)
     }
-    if (!isPageTurnSupported || !visible) return
+    if (!visible) return
 
     Box(
         modifier = modifier
@@ -545,10 +548,16 @@ fun rememberPageTurnTarget(
     val currentOnPageUpAtStart by rememberUpdatedState(onPageUpAtStart)
     val currentOnPageDownAtEnd by rememberUpdatedState(onPageDownAtEnd)
     val currentMaxScrollValue by rememberUpdatedState(maxScrollValue)
-    return PageTurnTargetRegistrationEffect(scrollState, enabled && isPageTurnSupported, showFabInViewport) { target, command ->
+    return PageTurnTargetRegistrationEffect(scrollState, enabled, showFabInViewport) { target, command ->
         when (command) {
-            PageTurnCommand.JumpToTop -> scrollState.scrollTo(0)
-            PageTurnCommand.JumpToBottom -> scrollState.scrollTo(currentMaxScrollValue)
+            PageTurnCommand.JumpToTop -> {
+                scrollState.scrollTo(0)
+            }
+
+            PageTurnCommand.JumpToBottom -> {
+                scrollState.scrollTo(currentMaxScrollValue)
+            }
+
             PageTurnCommand.PageUp,
             PageTurnCommand.PageDown,
             -> {
@@ -573,13 +582,17 @@ fun rememberPageTurnTarget(
     enabled: Boolean,
     showFabInViewport: Boolean = false,
 ): PageTurnTarget =
-    PageTurnTargetRegistrationEffect(listState, enabled && isPageTurnSupported, showFabInViewport) { target, command ->
+    PageTurnTargetRegistrationEffect(listState, enabled, showFabInViewport) { target, command ->
         when (command) {
-            PageTurnCommand.JumpToTop -> listState.scrollToItem(0)
+            PageTurnCommand.JumpToTop -> {
+                listState.scrollToItem(0)
+            }
+
             PageTurnCommand.JumpToBottom -> {
                 val lastIndex = listState.layoutInfo.totalItemsCount - 1
                 if (lastIndex >= 0) listState.scrollToItem(lastIndex)
             }
+
             PageTurnCommand.PageUp,
             PageTurnCommand.PageDown,
             -> {
@@ -591,7 +604,9 @@ fun rememberPageTurnTarget(
 private val PageTurnCommand.scrollDirection: Int
     get() = when (this) {
         PageTurnCommand.PageUp -> -1
+
         PageTurnCommand.PageDown -> 1
+
         PageTurnCommand.JumpToTop,
         PageTurnCommand.JumpToBottom,
         -> 0

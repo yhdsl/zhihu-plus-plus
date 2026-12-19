@@ -58,12 +58,15 @@ private class JvmOfflineNlpPlatform : OfflineNlpPlatform {
         Character.CONTROL.toInt(), Character.FORMAT.toInt(), Character.UNASSIGNED.toInt(),
         Character.PRIVATE_USE.toInt(), Character.SURROGATE.toInt(),
         -> OfflineNlpUnicodeCategory.CONTROL_OR_UNASSIGNED
+
         Character.NON_SPACING_MARK.toInt() -> OfflineNlpUnicodeCategory.NON_SPACING_MARK
+
         Character.CONNECTOR_PUNCTUATION.toInt(), Character.DASH_PUNCTUATION.toInt(),
         Character.START_PUNCTUATION.toInt(), Character.END_PUNCTUATION.toInt(),
         Character.INITIAL_QUOTE_PUNCTUATION.toInt(), Character.FINAL_QUOTE_PUNCTUATION.toInt(),
         Character.OTHER_PUNCTUATION.toInt(),
         -> OfflineNlpUnicodeCategory.PUNCTUATION
+
         else -> OfflineNlpUnicodeCategory.OTHER
     }
 
@@ -172,7 +175,7 @@ private class JvmOfflineNlpPlatform : OfflineNlpPlatform {
                 digest.update(buffer, 0, count)
             }
         }
-        return digest.digest().toHex() == spec.sha256
+        return digest.digest().toHexString() == spec.sha256
     }
 
     private suspend fun downloadFile(
@@ -214,7 +217,7 @@ private class JvmOfflineNlpPlatform : OfflineNlpPlatform {
             currentCoroutineContext().ensureActive()
             onProgress(OfflineNlpModelState.Verifying(spec.name))
             check(downloadedBytes == spec.expectedBytes) { offlineNlpError(OfflineNlpErrorCode.DOWNLOAD_SIZE, spec.name) }
-            check(digest.digest().toHex() == spec.sha256) { offlineNlpError(OfflineNlpErrorCode.DOWNLOAD_HASH, spec.name) }
+            check(digest.digest().toHexString() == spec.sha256) { offlineNlpError(OfflineNlpErrorCode.DOWNLOAD_HASH, spec.name) }
             try {
                 Files.move(temporary, destination.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             } catch (_: AtomicMoveNotSupportedException) {
@@ -227,8 +230,6 @@ private class JvmOfflineNlpPlatform : OfflineNlpPlatform {
         }
     }
 }
-
-private fun ByteArray.toHex(): String = joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
 
 private fun jvmOfflineNlpUnsupportedReason(): OfflineNlpFailure? {
     val os = System.getProperty("os.name").lowercase(Locale.ROOT)
@@ -244,12 +245,28 @@ private fun jvmOfflineNlpUnsupportedReason(): OfflineNlpFailure? {
         macOsMinor >= 0 &&
         (macOsMajor > 13 || (macOsMajor == 13 && macOsMinor >= 4))
     return when {
-        os.contains("win") && !x64 -> OfflineNlpFailure(OfflineNlpErrorCode.WINDOWS_ARCH)
-        os.contains("linux") && !x64 && !arm64 -> OfflineNlpFailure(OfflineNlpErrorCode.LINUX_ARCH)
-        os.contains("mac") && !x64 && !arm64 -> OfflineNlpFailure(OfflineNlpErrorCode.MACOS_ARCH)
-        os.contains("mac") && !supportsMacOsRuntime ->
+        os.contains("win") && !x64 -> {
+            OfflineNlpFailure(OfflineNlpErrorCode.WINDOWS_ARCH)
+        }
+
+        os.contains("linux") && !x64 && !arm64 -> {
+            OfflineNlpFailure(OfflineNlpErrorCode.LINUX_ARCH)
+        }
+
+        os.contains("mac") && !x64 && !arm64 -> {
+            OfflineNlpFailure(OfflineNlpErrorCode.MACOS_ARCH)
+        }
+
+        os.contains("mac") && !supportsMacOsRuntime -> {
             OfflineNlpFailure(OfflineNlpErrorCode.MACOS_VERSION, currentVersion = osVersion.take(64))
-        !os.contains("win") && !os.contains("linux") && !os.contains("mac") -> OfflineNlpFailure(OfflineNlpErrorCode.JVM_OS)
-        else -> null
+        }
+
+        !os.contains("win") && !os.contains("linux") && !os.contains("mac") -> {
+            OfflineNlpFailure(OfflineNlpErrorCode.JVM_OS)
+        }
+
+        else -> {
+            null
+        }
     }
 }

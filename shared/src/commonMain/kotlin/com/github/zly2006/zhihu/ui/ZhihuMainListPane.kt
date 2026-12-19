@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.github.zly2006.zhihu.navigation.EmptyDetail
 import com.github.zly2006.zhihu.navigation.LocalNavigator
 import com.github.zly2006.zhihu.navigation.MainTabs
 import com.github.zly2006.zhihu.navigation.NavDestination
@@ -70,7 +71,7 @@ import com.github.zly2006.zhihu.ui.navigation.AppNavEntry
 import com.github.zly2006.zhihu.ui.navigation.AppNavHost
 import com.github.zly2006.zhihu.ui.subscreens.FLOATING_BOTTOM_BAR_STYLE_PREFERENCE_KEY
 
-/** 主栈每个条目的外框：登记阅读条目的来源列表页，按目的地限制栏宽，并在主页条目旁放侧边栏。 */
+/** 主栈和详情栈共用的条目外框：登记来源列表并限制栏宽，主页可显示侧边栏。 */
 @Composable
 internal fun ZhihuMainListEntryFrame(
     entry: AppNavEntry,
@@ -80,31 +81,42 @@ internal fun ZhihuMainListEntryFrame(
     tabs: ZhihuMainTabs,
     listPaneWidth: Dp,
     navigate: (NavDestination) -> Unit,
+    inDetailStack: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
     val destination = entry.destination
-    val sourceEntry = remember(entry.id) { navHost.listEntryForMainDetail(detailEntryId = entry.id) }
+    val stackState = if (inDetailStack) paneState.detailStack else paneState.mainStack
+    val splitStack = if (inDetailStack) layout.showDetailStackListDetail else layout.showMainStackListDetail
+    val listEntry = if (inDetailStack) layout.stacks.detailListEntry else layout.stacks.mainListEntry
+    val sourceEntry = remember(entry.id, listEntry?.id) { navHost.listEntryForMainDetail(detailEntryId = entry.id) }
     DisposableEffect(entry.id, sourceEntry?.id) {
         if (sourceEntry != null) {
-            paneState.renderedMainListEntry = sourceEntry
-            paneState.renderedMainDetailEntryId = entry.id
+            stackState.renderedListEntry = sourceEntry
+            stackState.renderedDetailEntryId = entry.id
         }
         onDispose {
-            if (paneState.renderedMainDetailEntryId == entry.id) {
-                paneState.renderedMainListEntry = null
-                paneState.renderedMainDetailEntryId = null
+            if (stackState.renderedDetailEntryId == entry.id) {
+                stackState.renderedListEntry = null
+                stackState.renderedDetailEntryId = null
             }
         }
     }
-    val isSplitListEntry = if (layout.showMainStackListDetail) {
-        entry.id == layout.mainListEntry?.id
+    val isSplitListEntry = if (splitStack) {
+        entry.id == listEntry?.id
     } else {
-        layout.isLargeLandscape && destination.isListPaneDestination()
+        !inDetailStack && layout.isLargeLandscape && destination.isListPaneDestination()
     }
 
-    /** 退场页按自身目的地测量，不能随新栈顶撑满窗口。主栈分栏时由转场提供栏宽。 */
-    val entryPaneModifier = if (isSplitListEntry && !layout.showMainStackListDetail) {
+    val ownsListTag = when {
+        layout.showDetailStackListDetail -> inDetailStack && isSplitListEntry
+        layout.hasMainReadingListContext || inDetailStack -> false
+        layout.showMainStackListDetail -> isSplitListEntry
+        else -> entry.id == navHost.topEntryId
+    }
+
+    /** 退场页按自身目的地测量，不能随新栈顶撑满窗口；同栈分栏时由转场提供栏宽。 */
+    val entryPaneModifier = if (isSplitListEntry && !splitStack) {
         Modifier.width(listPaneWidth).fillMaxHeight()
     } else {
         Modifier.fillMaxSize()
@@ -112,7 +124,7 @@ internal fun ZhihuMainListEntryFrame(
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
         Row(
             entryPaneModifier.clipToBounds().refreshShortcutPane(entry.id).then(
-                if (layout.hasMainReadingListContext) Modifier else Modifier.testTag("list_pane"),
+                if (ownsListTag) Modifier.testTag("list_pane") else Modifier,
             ),
         ) {
             if (layout.sideRailEligible && destination == MainTabs) {
@@ -123,7 +135,7 @@ internal fun ZhihuMainListEntryFrame(
                         .onSizeChanged {
                             paneState.navigationRailWidth = with(density) { it.width.toDp() }
                         }.testTag("nav_rail"),
-                    items = mainTabBarItems(tabs.barItems, currentBottomDestination, tabs.onTabClick),
+                    items = mainTabBarItems(tabs.pages, currentBottomDestination, tabs.onTabClick),
                 )
             }
             Box(Modifier.weight(1f).fillMaxSize()) {
@@ -132,23 +144,26 @@ internal fun ZhihuMainListEntryFrame(
                     LocalPageTurnPane provides remember(navHost, entry.id) { PageTurnPane() },
                     LocalIsSplitListPane provides isSplitListEntry,
                     LocalIsDualPaneReading provides (
-                        (layout.showMainStackListDetail || layout.showMainReadingListContext) && destination.isDetailPaneDestination()
+                        (splitStack || if (inDetailStack) layout.showListDetail else layout.showMainReadingListContext) && destination.isDetailPaneDestination()
                     ),
-                    LocalNavigator provides if (layout.showMainStackListDetail && entry.id == layout.mainListEntry?.id) {
+                    LocalNavigator provides if (splitStack && entry.id == listEntry?.id) {
                         Navigator(
                             onNavigate = { navigate(it) },
                             onNavigateBack = {
                                 while (navHost.topEntryId != entry.id && navHost.back()) { }
                                 navHost.back()
                             },
-                            onNavigateTopLevel = tabs.navigateTopLevel,
+                            onReplace = { route ->
+                                val replacement = navHost.replace(entry, route)
+                                if (!inDetailStack && replacement != null) paneState.replaceDetailOwner(entry.id, replacement.id)
+                            },
                         )
                     } else {
                         parentNavigator
                     },
                 ) {
                     AppTextContextMenuSkin(content)
-                    if (destination != MainTabs) PanePageTurnFab()
+                    if (destination != MainTabs && destination != EmptyDetail) PanePageTurnFab()
                 }
             }
         }
@@ -185,7 +200,7 @@ internal fun ZhihuMainTabsSurface(
                         exit = slideOutVertically(tween(200)) { it },
                     ) {
                         AppBottomBar(
-                            items = mainTabBarItems(tabs.barItems, currentBottomDestination, tabs.onTabClick),
+                            items = mainTabBarItems(tabs.pages, currentBottomDestination, tabs.onTabClick),
                             floating = floatingBottomBar,
                             floatingStyle = floatingStyle,
                             bottomPadding = bottomPadding,
@@ -195,7 +210,7 @@ internal fun ZhihuMainTabsSurface(
             }
         },
     ) { mainPadding ->
-        /** 当前栏的朗读面板已计入 mainPadding，列表和浮动控件只预留一次。 */
+        // 当前栏的朗读面板已计入 mainPadding，列表和浮动控件只预留一次。
         CompositionLocalProvider(LocalReadingPlayerOverlayPadding provides 0.dp) {
             MainTabsPager(
                 pagerState = tabs.state.pagerState,

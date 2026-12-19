@@ -19,6 +19,7 @@ package com.github.zly2006.zhihu.ui.components
 
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,9 +38,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.CollectionInfo
+import androidx.compose.ui.semantics.collectionInfo
+import androidx.compose.ui.semantics.pageDown
+import androidx.compose.ui.semantics.pageUp
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.github.zly2006.zhihu.i18n.WidgetsStrings
@@ -48,8 +55,9 @@ import com.github.zly2006.zhihu.ui.components.AppSpinner
 import com.github.zly2006.zhihu.ui.rememberObservedSetting
 import com.github.zly2006.zhihu.ui.subscreens.DEFAULT_SHOW_CONTENT_END_MARKER
 import com.github.zly2006.zhihu.ui.subscreens.PREF_SHOW_CONTENT_END_MARKER
+import kotlinx.coroutines.launch
 
-val ProgressIndicatorFooter: @Composable (LazyListState) -> Unit = { state ->
+val ProgressIndicatorFooter: @Composable (LazyListState) -> Unit = {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -176,9 +184,23 @@ fun <T> PaginatedList(
             onDispose { refreshViewports.remove(viewport) }
         }
     }
+    val a11yScrollScope = rememberCoroutineScope()
+
+    fun scrollPage(forward: Boolean): Boolean {
+        val canScroll = if (forward) listState.canScrollForward else listState.canScrollBackward
+        if (!canScroll) return false
+        val step = (listState.layoutInfo.viewportSize.height * 0.85f).coerceAtLeast(1f)
+        a11yScrollScope.launch { listState.animateScrollBy(if (forward) step else -step) }
+        return true
+    }
+
     LazyColumn(
         state = listState,
-        modifier = modifier,
+        modifier = modifier.semantics {
+            collectionInfo = CollectionInfo(rowCount = displayedItems.size, columnCount = 1)
+            pageDown { scrollPage(forward = !reverseLayout) }
+            pageUp { scrollPage(forward = reverseLayout) }
+        },
         contentPadding = contentPadding,
         reverseLayout = reverseLayout,
     ) {
@@ -206,18 +228,24 @@ fun <T> PaginatedList(
                         action = { AppTextButton(WidgetsStrings.retry, onRetry) },
                     )
                 }
+
                 loading && displayedItems.isEmpty() && initialLoadingContent != null -> {
                     if (LocalPullToRefreshViewModel.current?.isPullToRefresh != true && !LocalPullToRefreshIndicatorVisible.current) {
                         initialLoadingContent()
                     }
                 }
-                loading -> (footer ?: ProgressIndicatorFooter).invoke(listState)
+
+                loading -> {
+                    (footer ?: ProgressIndicatorFooter).invoke(listState)
+                }
+
                 ended && displayedItems.isEmpty() -> {
                     AppEmptyState(
                         title = emptyTitle,
                         modifier = Modifier.padding(top = AppDimens.Space24),
                     )
                 }
+
                 ended && showEndOfList && !showContentEndMarker -> {
                     Box(
                         modifier = Modifier

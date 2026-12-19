@@ -21,6 +21,7 @@ import io.ktor.http.Url
 import io.ktor.util.PlatformUtils
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 @Serializable
 sealed interface NavDestination
@@ -168,6 +169,9 @@ data object Account : TopLevelDestination {
     @Serializable
     data object OpenSourceLicenses : NavDestination
 
+    @Serializable
+    data object CommunityCredits : NavDestination
+
     /** 账号与登录维护入口。 */
     @Serializable
     data object AccountTools : NavDestination
@@ -262,6 +266,10 @@ data class Article(
     val authorUrlToken: String = "",
     val questionId: Long = 0L,
 ) : NavDestination {
+    /** 只在点击时交给当前阅读实例，正文不进历史、存档和路由副本。 */
+    @Transient
+    var previewHtml: String? = null
+
     override fun hashCode(): Int = id.hashCode()
 
     override fun equals(other: Any?): Boolean = other is Article && other.id == id && other.type == type
@@ -525,21 +533,31 @@ fun resolveContent(url: Url): NavDestination? {
                 ?.takeIf { id -> id.isNotEmpty() && id.all { it in '0'..'9' } }
                 ?: return null
             val content = when (segments[1]) {
-                "answer" -> Article(
-                    type = ArticleType.Answer,
-                    id = contentId,
-                )
+                "answer" -> {
+                    Article(
+                        type = ArticleType.Answer,
+                        id = contentId,
+                    )
+                }
 
-                "article" -> Article(
-                    type = ArticleType.Article,
-                    id = contentId,
-                )
+                "article" -> {
+                    Article(
+                        type = ArticleType.Article,
+                        id = contentId,
+                    )
+                }
 
-                "pin" -> Pin(id = contentId)
+                "pin" -> {
+                    Pin(id = contentId)
+                }
 
-                "question" -> Question(questionId = contentId)
+                "question" -> {
+                    Question(questionId = contentId)
+                }
 
-                else -> return null
+                else -> {
+                    return null
+                }
             }
             return CommentHolder(commentId = commentId, article = content)
         } else if (url.host == "answers") {

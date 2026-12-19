@@ -65,7 +65,7 @@ import com.github.zly2006.zhihu.i18n.CommentsStrings
 import com.github.zly2006.zhihu.i18n.ContentStrings
 import com.github.zly2006.zhihu.i18n.DomainStrings
 import com.github.zly2006.zhihu.markdown.htmlToMdAst
-import com.github.zly2006.zhihu.markdown.rememberMarkdownMath
+import com.github.zly2006.zhihu.markdown.rememberDefaultMarkdownMath
 import com.github.zly2006.zhihu.navigation.CommentHolder
 import com.github.zly2006.zhihu.navigation.LocalNavigator
 import com.github.zly2006.zhihu.navigation.NavDestination
@@ -250,9 +250,18 @@ private fun ForwardHtml(html: String, style: TextStyle, maxLines: Int) {
             val value = buildAnnotatedString {
                 fun appendNode(node: Node) {
                     when (if (node is Element) node.tagName() else null) {
-                        null, "a", "br" -> dfsSimple(node, openLink, linkColor, keys)
-                        "b", "strong" -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { node.childNodes().forEach(::appendNode) }
-                        "i", "em" -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { node.childNodes().forEach(::appendNode) }
+                        null, "a", "br" -> {
+                            dfsSimple(node, openLink, linkColor, keys)
+                        }
+
+                        "b", "strong" -> {
+                            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { node.childNodes().forEach(::appendNode) }
+                        }
+
+                        "i", "em" -> {
+                            withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { node.childNodes().forEach(::appendNode) }
+                        }
+
                         else -> {
                             if (node is Element && node.tagName() in listOf("p", "div", "li") && length > 0) append("\n")
                             node.childNodes().forEach(::appendNode)
@@ -268,7 +277,7 @@ private fun ForwardHtml(html: String, style: TextStyle, maxLines: Int) {
     }
     // 内嵌媒体不能展平成摘要文本；仍用原渲染器保留图片和链接。
     val document = remember(html) { htmlToMdAst(html) }
-    val math = rememberMarkdownMath(document)
+    val math = rememberDefaultMarkdownMath(document)
     Markdown(
         document = document,
         latexConfig = LatexConfig(fontFamilies = math.fontFamilies),

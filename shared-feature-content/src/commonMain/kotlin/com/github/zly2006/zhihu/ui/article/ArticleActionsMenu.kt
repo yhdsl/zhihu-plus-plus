@@ -54,8 +54,8 @@ import com.github.zly2006.zhihu.navigation.LocalNavigator
 import com.github.zly2006.zhihu.navigation.WriteAnswer
 import com.github.zly2006.zhihu.platform.platformName
 import com.github.zly2006.zhihu.reading.ReadingContentType
+import com.github.zly2006.zhihu.reading.ReadingPlaybackStatus
 import com.github.zly2006.zhihu.reading.ReadingQueueItem
-import com.github.zly2006.zhihu.reading.ReadingQueueSourceRegistry
 import com.github.zly2006.zhihu.reading.ReadingStartRequest
 import com.github.zly2006.zhihu.reading.hasReadableFields
 import com.github.zly2006.zhihu.reading.loadReadingPlaybackSpeed
@@ -64,7 +64,6 @@ import com.github.zly2006.zhihu.reading.rememberReadingPlayerController
 import com.github.zly2006.zhihu.runtime.account.rememberZhihuAccountStore
 import com.github.zly2006.zhihu.runtime.environment.rememberPageEnvironment
 import com.github.zly2006.zhihu.runtime.platform.rememberSettingsStore
-import com.github.zly2006.zhihu.ui.TtsState
 import com.github.zly2006.zhihu.ui.articleActionText
 import com.github.zly2006.zhihu.ui.components.AppAlertDialog
 import com.github.zly2006.zhihu.ui.components.AppDropdownMenuItem
@@ -76,13 +75,9 @@ import com.github.zly2006.zhihu.ui.components.rememberAppBottomSheetState
 import com.github.zly2006.zhihu.ui.components.rememberShareActionExecutor
 import com.github.zly2006.zhihu.ui.platform.rememberWebViewUrlOpener
 import com.github.zly2006.zhihu.ui.rememberArticleBrowserOpener
-import com.github.zly2006.zhihu.ui.rememberArticleSpeechToggler
-import com.github.zly2006.zhihu.ui.rememberArticleTtsState
 import com.github.zly2006.zhihu.ui.reportUrl
 import com.github.zly2006.zhihu.ui.state.rememberAccountCoroutineScope
-import com.github.zly2006.zhihu.util.AppLog
 import com.github.zly2006.zhihu.viewmodel.ArticleViewModel
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -102,10 +97,6 @@ fun ArticleActionsMenu(
     onExportRequest: () -> Unit,
     onSetImmersiveDoubleTap: () -> Unit = {},
 ) {
-    val ttsState = rememberArticleTtsState()
-    val toggleSpeech = rememberArticleSpeechToggler()
-    val readingPlayer = rememberReadingPlayerController()
-    val readingSettings = rememberSettingsStore()
     val environment = rememberPageEnvironment(allowGuestAccess = true)
     val openArticleInBrowser = rememberArticleBrowserOpener()
     val openWebUrl = rememberWebViewUrlOpener()
@@ -114,24 +105,6 @@ fun ArticleActionsMenu(
     var showReportConfirm by remember { mutableStateOf(false) }
     var actionPending by remember { mutableStateOf(false) }
     var dismissNotified by remember(showMenu) { mutableStateOf(false) }
-    val readingItem = ReadingQueueItem(
-        contentType = when (article.type) {
-            ArticleType.Answer -> ReadingContentType.Answer
-            ArticleType.Article -> ReadingContentType.Article
-        },
-        id = article.id,
-        title = viewModel.title,
-        author = viewModel.authorName,
-        questionId = viewModel.questionId.takeIf { it > 0 },
-        bodyHtml = viewModel.content.takeIf(String::isNotBlank),
-        publishedAt = viewModel.createdAt,
-        updatedAt = viewModel.updatedAt,
-        voteUpCount = viewModel.voteUpCount,
-        commentCount = viewModel.commentCount,
-    )
-    val readingPreferences = loadReadingPreferences(readingSettings)
-    val readingPlaybackSpeed = loadReadingPlaybackSpeed(readingSettings)
-    val hasReadingSession = readingPlayer?.state?.value?.hasSession == true
     val sheetState = rememberAppBottomSheetState(skipPartiallyExpanded = true)
 
     fun dismissMenu() {
@@ -197,6 +170,28 @@ fun ArticleActionsMenu(
 
     @Composable
     fun Content() {
+        val readingPlayer = rememberReadingPlayerController()
+        val readingState = readingPlayer?.state?.value
+        val readingSettings = rememberSettingsStore()
+        val readingItem = ReadingQueueItem(
+            contentType = when (article.type) {
+                ArticleType.Answer -> ReadingContentType.Answer
+                ArticleType.Article -> ReadingContentType.Article
+            },
+            id = article.id,
+            title = viewModel.title,
+            author = viewModel.authorName,
+            questionId = viewModel.questionId.takeIf { it > 0 },
+            bodyHtml = viewModel.content.takeIf(String::isNotBlank),
+            publishedAt = viewModel.createdAt,
+            updatedAt = viewModel.updatedAt,
+            voteUpCount = viewModel.voteUpCount,
+            commentCount = viewModel.commentCount,
+        )
+        val (readingPreferences, readingPlaybackSpeed) = readingSettings.readBatch {
+            loadReadingPreferences(this) to loadReadingPlaybackSpeed(this)
+        }
+        val hasReadingSession = readingState?.hasSession == true
         val navigator = LocalNavigator.current
         val accounts by rememberZhihuAccountStore().accountsState.collectAsState()
         if (viewModel.httpClient != null) {
@@ -209,6 +204,7 @@ fun ArticleActionsMenu(
         }
         if (
             article.type == ArticleType.Answer &&
+            viewModel.hasLoaded &&
             viewModel.questionId > 0 &&
             accounts.session.login &&
             viewModel.authorId.isNotBlank() &&
@@ -224,97 +220,32 @@ fun ArticleActionsMenu(
         }
         MenuActionButton(
             icon = {
-                if (hasReadingSession) {
-                    AppIcon(
-                        Icons.AutoMirrored.Filled.VolumeOff,
-                        contentDescription = null,
-                    )
-                } else {
-                    when (ttsState) {
-                        TtsState.Initializing, TtsState.Uninitialized -> AppSpinner(modifier = Modifier.height(24.dp))
-
-                        else -> AppIcon(
-                            if (readingPlayer == null && ttsState.isSpeaking) {
-                                Icons.AutoMirrored.Filled.VolumeOff
-                            } else {
-                                Icons.AutoMirrored.Filled.VolumeUp
-                            },
-                            contentDescription = null,
-                        )
-                    }
+                when {
+                    hasReadingSession -> AppIcon(Icons.AutoMirrored.Filled.VolumeOff, contentDescription = null)
+                    readingState?.status == ReadingPlaybackStatus.Initializing -> AppSpinner(modifier = Modifier.height(24.dp))
+                    else -> AppIcon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null)
                 }
             },
-            text = if (readingPlayer != null) {
-                if (hasReadingSession) ContentStrings.stopReading else ContentStrings.startContinuousReading
-            } else if (ttsState.isSpeaking) {
-                ContentStrings.stopReading
-            } else {
-                ContentStrings.startReading
+            text = when {
+                hasReadingSession -> ContentStrings.stopReading
+                readingPlayer != null -> ContentStrings.startContinuousReading
+                else -> ContentStrings.startReading
             },
-            enabled = if (readingPlayer != null) {
-                hasReadingSession || readingItem.hasReadableFields(readingPreferences)
-            } else {
-                ttsState !in listOf(TtsState.Error, TtsState.Uninitialized, TtsState.Initializing)
-            },
+            enabled = readingPlayer != null && (hasReadingSession || readingItem.hasReadableFields(readingPreferences)),
             onClick = {
                 if (readingPlayer != null) {
                     if (hasReadingSession) {
                         readingPlayer.stop()
                     } else {
                         coroutineScope.launch {
-                            val useQuestionAnswerOrder = article.type == ArticleType.Answer &&
-                                article.readingQueueSourceId?.startsWith("home:") == true
-                            val originQueue = ReadingQueueSourceRegistry.queueStartingAt(
-                                current = readingItem,
-                                sourceId = article.readingQueueSourceId.takeUnless { useQuestionAnswerOrder },
-                                limit = readingPreferences.queueLimit,
-                                openedAnswerIdsProvider = environment::openedAnswerIds,
+                            val queue = articleReadingQueue(
+                                article,
+                                readingItem,
+                                viewModel,
+                                readingPreferences.queueLimit,
+                                answerQueueFallbackProvider,
+                                environment::openedAnswerIds,
                             )
-                            val queue = if (
-                                article.type == ArticleType.Answer &&
-                                (useQuestionAnswerOrder || originQueue.size < readingPreferences.queueLimit) &&
-                                readingPreferences.queueLimit > 1
-                            ) {
-                                val fallbackAfterCurrent = try {
-                                    val fallbackArticles = answerQueueFallbackProvider
-                                        ?.invoke(readingPreferences.queueLimit - 1)
-                                        ?: viewModel.answerNextIds.map { answerId ->
-                                            Article(
-                                                type = ArticleType.Answer,
-                                                id = answerId,
-                                                title = viewModel.title,
-                                            )
-                                        }
-                                    fallbackArticles.map { fallback ->
-                                        ReadingQueueItem(
-                                            contentType = ReadingContentType.Answer,
-                                            id = fallback.id,
-                                            title = fallback.title
-                                                .takeUnless { it == "loading..." }
-                                                .orEmpty()
-                                                .ifBlank { viewModel.title },
-                                            author = fallback.authorName
-                                                .takeUnless { it == "loading..." }
-                                                .orEmpty(),
-                                            questionId = viewModel.questionId.takeIf { it > 0 },
-                                        )
-                                    }
-                                } catch (error: CancellationException) {
-                                    throw error
-                                } catch (error: Exception) {
-                                    AppLog.w("ArticleActionsMenu", "Failed to load the remaining reading queue", error)
-                                    emptyList()
-                                }
-                                ReadingQueueSourceRegistry.queueStartingAt(
-                                    current = readingItem,
-                                    sourceId = article.readingQueueSourceId.takeUnless { useQuestionAnswerOrder },
-                                    limit = readingPreferences.queueLimit,
-                                    fallbackAfterCurrent = fallbackAfterCurrent,
-                                    openedAnswerIdsProvider = environment::openedAnswerIds,
-                                )
-                            } else {
-                                originQueue
-                            }
                             readingPlayer.start(
                                 ReadingStartRequest(
                                     queue = queue,
@@ -325,8 +256,6 @@ fun ArticleActionsMenu(
                             )
                         }
                     }
-                } else {
-                    toggleSpeech(viewModel.title, viewModel.content)
                 }
             },
         )

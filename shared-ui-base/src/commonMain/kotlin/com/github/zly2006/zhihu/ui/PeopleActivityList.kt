@@ -21,7 +21,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -30,14 +29,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -53,11 +47,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,23 +73,22 @@ import com.github.zly2006.zhihu.navigation.Person
 import com.github.zly2006.zhihu.navigation.Pin
 import com.github.zly2006.zhihu.navigation.Question
 import com.github.zly2006.zhihu.navigation.withReadingQueueSource
-import com.github.zly2006.zhihu.platform.rememberImagePreviewOpener
 import com.github.zly2006.zhihu.reading.RegisterReadingQueueSource
 import com.github.zly2006.zhihu.runtime.platform.rememberSettingsStore
 import com.github.zly2006.zhihu.theme.LocalAppSkinTokens
 import com.github.zly2006.zhihu.ui.comments.CommentPanel
 import com.github.zly2006.zhihu.ui.comments.CommentPanelTarget
+import com.github.zly2006.zhihu.ui.components.ActivityStatsRow
 import com.github.zly2006.zhihu.ui.components.AppDimens
 import com.github.zly2006.zhihu.ui.components.AppDropdownMenuItem
-import com.github.zly2006.zhihu.ui.components.AppIcon
 import com.github.zly2006.zhihu.ui.components.AppPullToRefreshBox
 import com.github.zly2006.zhihu.ui.components.AuthorBadge
 import com.github.zly2006.zhihu.ui.components.FeedCard
 import com.github.zly2006.zhihu.ui.components.PaginatedList
 import com.github.zly2006.zhihu.ui.components.contentClickable
+import com.github.zly2006.zhihu.ui.platform.rememberImagePreviewOpener
 import com.github.zly2006.zhihu.ui.subscreens.PREF_FONT_SIZE
 import com.github.zly2006.zhihu.ui.subscreens.PREF_LINE_HEIGHT
-import com.github.zly2006.zhihu.util.formatCompactCount
 import com.github.zly2006.zhihu.util.formatRelativeTime
 import com.github.zly2006.zhihu.viewmodel.PaginationEnvironment
 import com.github.zly2006.zhihu.viewmodel.feed.PeopleActivitiesViewModel
@@ -114,7 +105,8 @@ fun PeopleActivityList(
     LaunchedEffect(model, active) {
         if (active && model.allData.isEmpty() && !model.isEnd && model.errorMessage == null) model.loadMore(environment)
     }
-    if (active) RegisterReadingQueueSource(model.readingQueueSourceId, model.allData.map { it.item })
+    val activities = model.allData
+    if (active) RegisterReadingQueueSource(model.readingQueueSourceId, activities, PeopleActivity::item)
 
     var commentKey by rememberSaveable(model.person.userTokenOrId) { mutableStateOf<String?>(null) }
     var showComments by rememberSaveable(model.person.userTokenOrId) { mutableStateOf(false) }
@@ -138,7 +130,7 @@ fun PeopleActivityList(
         scrollState = listState,
     ) { listPadding ->
         PaginatedList(
-            items = model.allData,
+            items = activities,
             listState = listState,
             contentPadding = listPadding,
             onLoadMore = { if (active) model.loadMore(environment) },
@@ -155,7 +147,7 @@ fun PeopleActivityList(
                     ?.target
                     ?.author
                     ?.id == DataHolder.ZH_PLUS_AUTHOR_USER_ID &&
-                    (destination is Pin || destination is Article && destination.type == ArticleType.Answer)
+                    (destination is Pin || (destination is Article && destination.type == ArticleType.Answer))
                 showComments = true
             }
         }
@@ -320,76 +312,15 @@ internal fun PeopleActivityCard(
                         }
                     }
                 }
-                if (activity.likes != null || activity.favorites != null || activity.comments != null) {
-                    // 统计按内容宽度从起始边排列，不平分整行。
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(AppDimens.Space16),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        activity.likes?.let { count ->
-                            ActivityStat(
-                                Icons.Outlined.ThumbUp,
-                                ReaderStrings.likes,
-                                count,
-                                clickLabel = ReaderStrings.viewLikesDetail.takeIf { destination != null },
-                            ) {
-                                destination?.let(navigator.onNavigate)
-                            }
-                        }
-                        activity.favorites?.let { count ->
-                            ActivityStat(
-                                Icons.Outlined.BookmarkBorder,
-                                ReaderStrings.saves,
-                                count,
-                                clickLabel = ReaderStrings.manageSavesDetail.takeIf { destination is Article },
-                            ) {
-                                destination?.let(navigator.onNavigate)
-                            }
-                        }
-                        activity.comments?.let { count ->
-                            val supported = destination is Article || destination is Pin || destination is Question
-                            ActivityStat(
-                                Icons.Outlined.ChatBubbleOutline,
-                                ReaderStrings.comments,
-                                count,
-                                clickLabel = ReaderStrings.viewComments.takeIf { supported },
-                            ) {
-                                destination?.let(onComments)
-                            }
-                        }
-                    }
-                }
+                ActivityStatsRow(
+                    likes = activity.likes,
+                    favorites = activity.favorites,
+                    comments = activity.comments,
+                    onViewLikes = destination?.let { target -> { navigator.onNavigate(target) } },
+                    onManageFavorites = (destination as? Article)?.let { target -> { navigator.onNavigate(target) } },
+                    onViewComments = destination?.takeIf { it is Article || it is Pin || it is Question }?.let { target -> { onComments(target) } },
+                )
             }
         },
     )
-}
-
-@Composable
-private fun ActivityStat(icon: ImageVector, label: String, count: Int, clickLabel: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val skin = LocalAppSkinTokens.current
-    Row(
-        modifier = modifier
-            .heightIn(min = AppDimens.TouchTarget)
-            .widthIn(min = AppDimens.TouchTarget)
-            .then(if (clickLabel == null) Modifier else Modifier.contentClickable(onClickLabel = clickLabel, onClick = onClick))
-            .semantics(mergeDescendants = true) {}
-            .padding(AppDimens.Space4),
-        horizontalArrangement = Arrangement.spacedBy(AppDimens.Space8),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AppIcon(
-            icon,
-            contentDescription = null,
-            tint = skin.onSurfaceVariantActions,
-            modifier = Modifier.size(AppDimens.IconSizeCompact),
-        )
-        Column(
-            modifier = Modifier.weight(1f, fill = false),
-            verticalArrangement = Arrangement.spacedBy(AppDimens.ContentMetadataSpacing),
-        ) {
-            Text(formatCompactCount(count), style = skin.footnote1.copy(fontWeight = FontWeight.SemiBold), color = skin.onSurface)
-            Text(label, style = skin.footnote2, color = skin.onSurfaceVariantActions)
-        }
-    }
 }

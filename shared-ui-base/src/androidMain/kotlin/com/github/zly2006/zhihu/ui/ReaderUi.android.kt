@@ -21,92 +21,35 @@ import android.app.Activity
 import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.fleeksoft.ksoup.Ksoup
 import com.github.zly2006.zhihu.i18n.ReaderStrings
 import com.github.zly2006.zhihu.navigation.Article
-import com.github.zly2006.zhihu.platform.androidSettingsStore
-import com.github.zly2006.zhihu.reading.ReadingContentType
-import com.github.zly2006.zhihu.reading.ReadingPreferences
-import com.github.zly2006.zhihu.reading.ReadingQueueItem
-import com.github.zly2006.zhihu.reading.ReadingStartRequest
-import com.github.zly2006.zhihu.reading.ReadingTemplateField
-import com.github.zly2006.zhihu.reading.loadReadingPlaybackSpeed
-import com.github.zly2006.zhihu.reading.rememberReadingPlayerController
 import com.github.zly2006.zhihu.runtime.account.rememberZhihuAccountStore
 import com.github.zly2006.zhihu.runtime.platform.rememberUserMessageSink
 import com.github.zly2006.zhihu.ui.article.prepareContentDocument
 import com.github.zly2006.zhihu.ui.components.WebviewComp
-import com.github.zly2006.zhihu.ui.components.setupUpWebviewClient
-import com.github.zly2006.zhihu.ui.state.rememberAccountCoroutineScope
-import com.github.zly2006.zhihu.util.AppLog
+import com.github.zly2006.zhihu.ui.platform.filterUnsupportedProcessTextActions
 import com.github.zly2006.zhihu.util.OPEN_IN_BROWSER_PLUGIN_VERSION
 import com.github.zly2006.zhihu.util.OpenInBrowser
-import com.github.zly2006.zhihu.util.fuckHonorService
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 private const val WEBVIEW_ACTIVITY_CLASS = "com.github.zly2006.zhihu.WebviewActivity"
-
-@Composable
-actual fun rememberArticleTtsState(): TtsState = rememberContinuousArticleTtsState()
-
-@Composable
-actual fun rememberArticleSpeechToggler(): (String, String) -> Unit {
-    val context = LocalContext.current
-    val player = rememberReadingPlayerController()
-    val coroutineScope = rememberAccountCoroutineScope()
-    val userMessages = rememberUserMessageSink()
-    val ttsState = rememberArticleTtsState()
-    return { title, content ->
-        if (ttsState.isSpeaking) {
-            player?.stop()
-        } else if (ttsState !in listOf(TtsState.Error, TtsState.Uninitialized, TtsState.Initializing)) {
-            coroutineScope.launch {
-                try {
-                    withContext(Dispatchers.IO) {
-                        val textToRead = articleSpeechText(title, content)
-                        withContext(Dispatchers.Main) {
-                            if (textToRead.isNotBlank()) {
-                                player?.start(
-                                    ReadingStartRequest(
-                                        queue = listOf(
-                                            ReadingQueueItem(
-                                                contentType = ReadingContentType.Article,
-                                                id = title.hashCode().toLong() and 0xffffffffL,
-                                                title = title,
-                                                bodyHtml = textToRead,
-                                            ),
-                                        ),
-                                        preferences = ReadingPreferences(
-                                            fieldOrder = listOf(ReadingTemplateField.Body),
-                                            enabledFields = setOf(ReadingTemplateField.Body),
-                                            queueLimit = 1,
-                                            transitionText = "",
-                                        ),
-                                        playbackSpeed = loadReadingPlaybackSpeed(androidSettingsStore(context)),
-                                    ),
-                                )
-                            }
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    userMessages.showMessage(ReaderStrings.speechFailed(e.message.orEmpty()))
-                }
-            }
-        }
-    }
-}
 
 @Composable
 actual fun rememberArticleBrowserOpener(): (Article) -> Unit {
@@ -143,44 +86,45 @@ actual fun ArticleWebViewContent(
     onImageLoadFailed: () -> Unit,
     onDoubleTap: () -> Unit,
 ) {
-    val coroutineScope = rememberCoroutineScope()
+    val url = "https://www.zhihu.com/${article.type}/${article.id}"
+    val prepared = remember(url, html, title) { prepareContentDocument(html, title) }
+    var pageReady by remember(prepared) { mutableStateOf(false) }
+    val markSynchronized by rememberUpdatedState(onRememberedScrollYSyncChange)
+    LaunchedEffect(prepared) {
+        if (prepared.missingImage) onImageLoadFailed()
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val restored by rememberUpdatedState(rememberedScrollYSync)
+    val target by rememberUpdatedState(rememberedScrollY)
+    LaunchedEffect(prepared, pageReady, scrollState, lifecycle) {
+        if (!pageReady) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (restored) return@repeatOnLifecycle
+            val position = target
+            snapshotFlow { scrollState.maxValue }.first { it != Int.MAX_VALUE && it >= position }
+            scrollState.animateScrollTo(position)
+            markSynchronized(true)
+        }
+    }
     WebviewComp(
         onDoubleTap = onDoubleTap,
         scrollState = scrollState,
+        onPageFinished = { loadedUrl -> if (loadedUrl == url) pageReady = true },
     ) {
         it.isVerticalScrollBarEnabled = false
-        it.setupUpWebviewClient {
-            if (!rememberedScrollYSync) {
-                coroutineScope.launch {
-                    while (scrollState.maxValue < rememberedScrollY) {
-                        delay(100)
-                    }
-                    AppLog.i("zhihu-scroll", "scroll to $rememberedScrollY, max= ${scrollState.maxValue}, sync on")
-                    scrollState.animateScrollTo(rememberedScrollY)
-                    onRememberedScrollYSyncChange(true)
-                }
-            }
-        }
         it.contentId = article.id.toString()
-        it.loadZhihu(
-            "https://www.zhihu.com/${article.type}/${article.id}",
-            prepareContentDocument(html, onImageLoadFailed),
-            title,
-        )
+        it.loadZhihu(url, prepared.document)
     }
 }
 
-actual fun Modifier.articleMarkdownSelectionWorkaround(): Modifier = fuckHonorService()
+actual fun Modifier.articleMarkdownSelectionWorkaround(): Modifier = filterUnsupportedProcessTextActions()
 
 @Composable
 actual fun ZhihuHtmlWebViewContent(html: String) {
+    val document = remember(html) { Ksoup.parse(html) }
     WebviewComp {
         it.isVerticalScrollBarEnabled = false
-        it.setupUpWebviewClient()
-        it.loadZhihu(
-            "https://www.zhihu.com",
-            Ksoup.parse(html),
-        )
+        it.loadZhihu("https://www.zhihu.com", document)
     }
 }
 
@@ -191,15 +135,11 @@ actual fun QuestionDetailWebViewContent(
     questionId: Long,
     html: String,
 ) {
-    WebviewComp {
-        it.loadZhihu(
-            "https://www.zhihu.com/question/$questionId",
-            Ksoup.parse(html),
-        )
-    }
+    val document = remember(questionId, html) { Ksoup.parse(html) }
+    WebviewComp { it.loadZhihu("https://www.zhihu.com/question/$questionId", document) }
 }
 
-actual fun Modifier.questionSelectionWorkaround(): Modifier = fuckHonorService()
+actual fun Modifier.questionSelectionWorkaround(): Modifier = filterUnsupportedProcessTextActions()
 
 @Composable
 actual fun ArticleImmersiveModeEffect(immersive: Boolean) {

@@ -74,7 +74,6 @@ import coil3.compose.AsyncImage
 import com.github.zly2006.zhihu.comments.MentionCandidate
 import com.github.zly2006.zhihu.i18n.CommentsStrings
 import com.github.zly2006.zhihu.markdown.rememberMarkdownImageModel
-import com.github.zly2006.zhihu.platform.rememberImagePreviewOpener
 import com.github.zly2006.zhihu.theme.LocalAppSkinTokens
 import com.github.zly2006.zhihu.ui.components.AppAlertDialog
 import com.github.zly2006.zhihu.ui.components.AppDimens
@@ -85,6 +84,8 @@ import com.github.zly2006.zhihu.ui.components.AppTextField
 import com.github.zly2006.zhihu.ui.components.RecordedVoiceComment
 import com.github.zly2006.zhihu.ui.components.VoiceCommentPlayer
 import com.github.zly2006.zhihu.ui.components.VoiceCommentRecorder
+import com.github.zly2006.zhihu.ui.components.appPageActionColor
+import com.github.zly2006.zhihu.ui.platform.rememberImagePreviewOpener
 import com.github.zly2006.zhihu.viewmodel.comment.CommentImageAttachment
 import com.github.zly2006.zhihu.viewmodel.comment.CommentSticker
 
@@ -99,7 +100,7 @@ internal fun CommentScreenTools(
     uploadedVoiceId: String?,
     stopVoiceRecording: () -> Unit,
     requestVoicePermission: () -> Unit,
-    launchImagePicker: (() -> Unit)?,
+    launchImagePicker: () -> Unit,
     onMentionClick: () -> Unit,
 ) {
     val skin = LocalAppSkinTokens.current
@@ -148,7 +149,7 @@ internal fun CommentScreenTools(
                     modifier = Modifier
                         .heightIn(min = AppDimens.TouchTarget)
                         .testTag(COMMENT_VOICE_BUTTON_TAG),
-                    contentColor = if (uploadedVoiceId != null) skin.onSurface else skin.onSurfaceVariantActions,
+                    contentColor = if (uploadedVoiceId != null) skin.onSurface else appPageActionColor(),
                     contentPadding = PaddingValues(horizontal = AppDimens.Space12, vertical = AppDimens.Space8),
                 ) {
                     AppIcon(Icons.Outlined.Mic, contentDescription = CommentsStrings.recordVoiceComment)
@@ -157,32 +158,26 @@ internal fun CommentScreenTools(
                 }
             }
         }
-        if (launchImagePicker != null) {
-            AppTextButton(
-                onClick = launchImagePicker,
-                enabled = !isUploadingImage && !isSending,
-                modifier = Modifier
-                    .heightIn(min = AppDimens.TouchTarget)
-                    .testTag(COMMENT_IMAGE_BUTTON_TAG),
-                contentColor = skin.onSurfaceVariantActions,
-                contentPadding = PaddingValues(horizontal = AppDimens.Space12, vertical = AppDimens.Space8),
-            ) {
-                if (isUploadingImage) {
-                    AppSpinner(size = AppDimens.IconSizeCompact, color = skin.onSurfaceVariantActions)
-                } else {
-                    AppIcon(Icons.Outlined.Image, contentDescription = CommentsStrings.addImage)
-                }
-                Spacer(modifier = Modifier.width(AppDimens.Space4))
-                Text(CommentsStrings.image, style = skin.footnote1)
+        AppTextButton(
+            onClick = launchImagePicker,
+            enabled = !isUploadingImage && !isSending,
+            modifier = Modifier
+                .heightIn(min = AppDimens.TouchTarget)
+                .testTag(COMMENT_IMAGE_BUTTON_TAG),
+            contentColor = appPageActionColor(),
+            contentPadding = PaddingValues(horizontal = AppDimens.Space12, vertical = AppDimens.Space8),
+        ) {
+            if (isUploadingImage) {
+                AppSpinner(size = AppDimens.IconSizeCompact, color = skin.onSurfaceVariantActions)
+            } else {
+                AppIcon(Icons.Outlined.Image, contentDescription = CommentsStrings.addImage)
             }
+            Spacer(modifier = Modifier.width(AppDimens.Space4))
+            Text(CommentsStrings.image, style = skin.footnote1)
         }
-        if (!voiceRecorder.isSupported || launchImagePicker == null) {
+        if (!voiceRecorder.isSupported) {
             Text(
-                when {
-                    !voiceRecorder.isSupported && launchImagePicker == null -> CommentsStrings.recordingAndImagesUnavailable
-                    !voiceRecorder.isSupported -> CommentsStrings.recordingUnavailable
-                    else -> CommentsStrings.imagePickerUnavailable
-                },
+                CommentsStrings.recordingUnavailable,
                 style = skin.footnote2,
                 color = skin.onSurfaceVariantSummary,
             )
@@ -193,7 +188,7 @@ internal fun CommentScreenTools(
             modifier = Modifier
                 .heightIn(min = AppDimens.TouchTarget)
                 .testTag(COMMENT_MENTION_BUTTON_TAG),
-            contentColor = skin.onSurfaceVariantActions,
+            contentColor = appPageActionColor(),
             contentPadding = PaddingValues(horizontal = AppDimens.Space12, vertical = AppDimens.Space8),
         ) {
             AppIcon(Icons.Outlined.AlternateEmail, contentDescription = CommentsStrings.mentionUser)
@@ -256,31 +251,37 @@ internal fun CommentScreenVoicePreview(
                 )
             }
 
-            uploadedVoiceId != null -> Text(
-                text = CommentsStrings.voiceReady,
-                style = skin.footnote1,
-                color = skin.onSurface,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
+            uploadedVoiceId != null -> {
+                Text(
+                    text = CommentsStrings.voiceReady,
+                    style = skin.footnote1,
+                    color = skin.onSurface,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
 
-            voiceUploadError != null -> AppTextButton(
-                text = CommentsStrings.retryUpload,
-                onClick = { uploadRecordedVoice() },
-                contentColor = skin.onSurface,
-                enabled = !isSending,
-                modifier = Modifier
-                    .testTag(COMMENT_VOICE_UPLOAD_RETRY_TAG)
-                    .semantics {
-                        stateDescription = voiceUploadError.orEmpty()
-                        liveRegion = LiveRegionMode.Polite
-                    },
-            )
+            voiceUploadError != null -> {
+                AppTextButton(
+                    text = CommentsStrings.retryUpload,
+                    onClick = { uploadRecordedVoice() },
+                    contentColor = skin.onSurface,
+                    enabled = !isSending,
+                    modifier = Modifier
+                        .testTag(COMMENT_VOICE_UPLOAD_RETRY_TAG)
+                        .semantics {
+                            stateDescription = voiceUploadError.orEmpty()
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                )
+            }
 
-            else -> Text(
-                text = CommentsStrings.waitingToUpload,
-                style = skin.footnote1,
-                color = skin.onSurfaceVariantSummary,
-            )
+            else -> {
+                Text(
+                    text = CommentsStrings.waitingToUpload,
+                    style = skin.footnote1,
+                    color = skin.onSurfaceVariantSummary,
+                )
+            }
         }
         Spacer(modifier = Modifier.weight(1f))
         CommentComposerAction(
@@ -490,7 +491,7 @@ internal fun ColumnScope.CommentScreenReplyBanner(
                     Icons.AutoMirrored.Filled.Reply,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
-                    tint = skin.onSurfaceVariantActions,
+                    tint = appPageActionColor(),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(

@@ -66,7 +66,6 @@ import com.github.zly2006.zhihu.data.OfficialBadge
 import com.github.zly2006.zhihu.data.officialBadge
 import com.github.zly2006.zhihu.data.officialBadgeDetails
 import com.github.zly2006.zhihu.i18n.ContentStrings
-import com.github.zly2006.zhihu.platform.rememberImagePreviewOpener
 import com.github.zly2006.zhihu.theme.LocalAppSkinTokens
 import com.github.zly2006.zhihu.ui.components.AppAlertDialog
 import com.github.zly2006.zhihu.ui.components.AppButton
@@ -76,6 +75,7 @@ import com.github.zly2006.zhihu.ui.components.AppOutlinedButton
 import com.github.zly2006.zhihu.ui.components.AppTextButton
 import com.github.zly2006.zhihu.ui.components.AuthorBadge
 import com.github.zly2006.zhihu.ui.components.contentClickable
+import com.github.zly2006.zhihu.ui.platform.rememberImagePreviewOpener
 import com.github.zly2006.zhihu.ui.platform.rememberWebViewUrlOpener
 import com.github.zly2006.zhihu.util.formatCompactCount
 import kotlinx.coroutines.launch
@@ -351,10 +351,10 @@ internal fun UserInfoHeader(
                 maxItemsInEachRow = columns,
             ) {
                 StatItem(ContentStrings.answers, viewModel.answerCount, modifier = Modifier.width(statWidth), onClick = {
-                    coroutineScope.launch { pagerState.animateScrollToPage(0) }
+                    coroutineScope.launch { pagerState.animateScrollToPage(PEOPLE_ANSWERS_PAGE) }
                 }, tag = PEOPLE_SCREEN_ANSWER_COUNT_TAG)
                 StatItem(ContentStrings.articles, viewModel.articleCount, modifier = Modifier.width(statWidth), onClick = {
-                    coroutineScope.launch { pagerState.animateScrollToPage(1) }
+                    coroutineScope.launch { pagerState.animateScrollToPage(PEOPLE_ARTICLES_PAGE) }
                 }, tag = PEOPLE_SCREEN_ARTICLE_COUNT_TAG)
                 StatItem(ContentStrings.followers, viewModel.followerCount, modifier = Modifier.width(statWidth), onClick = {
                     coroutineScope.launch { pagerState.animateScrollToPage(7) }

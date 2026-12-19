@@ -38,8 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
-import com.github.zly2006.zhihu.filter.ContentFilterStats
-import com.github.zly2006.zhihu.filter.loadFilterStats
 import com.github.zly2006.zhihu.i18n.SettingsStrings
 import com.github.zly2006.zhihu.navigation.Account
 import com.github.zly2006.zhihu.navigation.LocalNavigator
@@ -73,6 +71,8 @@ import com.github.zly2006.zhihu.viewmodel.QUESTION_FOLLOWERS_THRESHOLD_PREFERENC
 import com.github.zly2006.zhihu.viewmodel.QualityFilterMode
 import com.github.zly2006.zhihu.viewmodel.VIDEO_FOLLOWERS_THRESHOLD_PREFERENCE_KEY
 import com.github.zly2006.zhihu.viewmodel.VIDEO_VOTE_THRESHOLD_PREFERENCE_KEY
+import com.github.zly2006.zhihu.viewmodel.filter.ContentFilterManager
+import com.github.zly2006.zhihu.viewmodel.filter.ContentFilterStats
 // change start
 import com.github.zly2006.zhihu.viewmodel.filter.ENABLE_PIN_BLOCKING_PREFERENCE_KEY
 // change end
@@ -141,9 +141,9 @@ fun ContentFilterSettingsScreen(
     }
 
     var editingThresholdKey by rememberSaveable { mutableStateOf<String?>(null) }
-    var showClearExposureDialog by rememberSaveable { mutableStateOf(false) }
-    var clearingExposure by remember { mutableStateOf(false) }
-    var clearExposureError by remember { mutableStateOf<(() -> String)?>(null) }
+    var pendingCleanup by rememberSaveable { mutableStateOf<ExposureCleanup?>(null) }
+    var runningCleanup by remember { mutableStateOf<ExposureCleanup?>(null) }
+    var cleanupFailure by remember { mutableStateOf<Pair<ExposureCleanup, () -> String>?>(null) }
 
     AppSettingsPage(
         title = SettingsStrings.contentFilter,
@@ -155,7 +155,7 @@ fun ContentFilterSettingsScreen(
             setting in (commonQualityThresholds + moreQualityThresholds).map { it.key } && settings.getString(QUALITY_FILTER_MODE_PREFERENCE_KEY, QualityFilterMode.RULES.name) == QualityFilterMode.OFF.name -> QUALITY_FILTER_MODE_PREFERENCE_KEY
             else -> setting.orEmpty()
         },
-        pageTurnEnabled = editingThresholdKey == null && !showClearExposureDialog,
+        pageTurnEnabled = editingThresholdKey == null && pendingCleanup == null,
         scrollTag = "contentFilterSettings:scroll",
     ) {
         SettingItemGroup(title = SettingsStrings.filterOverview) {
@@ -352,32 +352,38 @@ fun ContentFilterSettingsScreen(
         }
 
         SettingItemGroup(title = SettingsStrings.maintenance) {
-            SettingItem(
-                title = { Text(SettingsStrings.clearExposureRecords) },
-                description = {
-                    val error = clearExposureError
-                    if (error != null) {
-                        Text(SettingsStrings.clearFailedDetail(error()), color = MaterialTheme.colorScheme.error)
-                    } else {
-                        Text(SettingsStrings.clearExposureDescription)
-                    }
-                },
-                endAction = {
-                    if (clearingExposure) {
-                        AppSpinner(
-                            size = AppDimens.InlineSpinnerSize,
-                            modifier = Modifier.padding(horizontal = AppDimens.Space16),
+            ExposureCleanup.entries.forEach { action ->
+                val expired = action == ExposureCleanup.Expired
+                SettingItem(
+                    title = { Text(if (expired) SettingsStrings.clearExpiredExposure else SettingsStrings.clearExposureRecords) },
+                    description = {
+                        val failure = cleanupFailure?.takeIf { it.first == action }
+                        Text(
+                            when {
+                                failure != null -> SettingsStrings.clearFailedDetail(failure.second())
+                                expired -> SettingsStrings.clearExpiredExposureDescription
+                                else -> SettingsStrings.clearExposureDescription
+                            },
                         )
-                    } else {
-                        AppTextButton(
-                            text = SettingsStrings.clear,
-                            onClick = { showClearExposureDialog = true },
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                settingKey = "clearExposureRecords",
-            )
+                    },
+                    endAction = {
+                        if (runningCleanup == action) {
+                            AppSpinner(
+                                modifier = Modifier.padding(horizontal = AppDimens.Space16),
+                                size = AppDimens.InlineSpinnerSize,
+                            )
+                        } else {
+                            AppTextButton(
+                                text = SettingsStrings.clear,
+                                enabled = runningCleanup == null,
+                                onClick = { pendingCleanup = action },
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    settingKey = action.key,
+                )
+            }
         }
     }
 
@@ -389,29 +395,37 @@ fun ContentFilterSettingsScreen(
         )
     }
 
-    if (showClearExposureDialog) {
+    pendingCleanup?.let { action ->
+        val expired = action == ExposureCleanup.Expired
         val count = stats.readyValue?.totalRecords
         AppDialog(
-            onDismissRequest = { showClearExposureDialog = false },
-            title = if (count != null) SettingsStrings.clearExposureCount(count) else SettingsStrings.clearAllExposureConfirmation,
-            summary = SettingsStrings.clearExposureWarning,
+            onDismissRequest = { pendingCleanup = null },
+            title = when {
+                expired -> SettingsStrings.clearExpiredExposure
+                count != null -> SettingsStrings.clearExposureCount(count)
+                else -> SettingsStrings.clearAllExposureConfirmation
+            },
+            summary = if (expired) SettingsStrings.clearExpiredExposureDescription else SettingsStrings.clearExposureWarning,
             confirmText = SettingsStrings.clear,
             onConfirm = {
-                showClearExposureDialog = false
+                pendingCleanup = null
                 coroutineScope.launch {
-                    clearingExposure = true
-                    clearExposureError = null
+                    runningCleanup = action
+                    cleanupFailure = null
                     try {
-                        contentFilterDao.clearAllRecords()
-                        userMessages.showShortMessage(SettingsStrings.exposureRecordsCleared)
+                        when (action) {
+                            ExposureCleanup.Expired -> ContentFilterManager(contentFilterDao).clearExpiredViews()
+                            ExposureCleanup.All -> contentFilterDao.clearAllRecords()
+                        }
                         statsReload++
+                        userMessages.showShortMessage(if (expired) SettingsStrings.expiredExposureCleared else SettingsStrings.exposureRecordsCleared)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         AppLog.e("ContentFilterSettingsScreen", "Failed to clear exposure records", e)
-                        clearExposureError = { e.message ?: e.toString() }
+                        cleanupFailure = action to { e.message ?: e.toString() }
                     } finally {
-                        clearingExposure = false
+                        runningCleanup = null
                     }
                 }
             },
@@ -421,6 +435,13 @@ fun ContentFilterSettingsScreen(
     }
 }
 
+private enum class ExposureCleanup(
+    val key: String,
+) {
+    Expired("clearExpiredExposure"),
+    All("clearExposureRecords"),
+}
+
 @Composable
 private fun FilterOverviewRow(
     filterEnabled: Boolean,
@@ -428,37 +449,44 @@ private fun FilterOverviewRow(
     onRetry: () -> Unit,
 ) {
     when {
-        !filterEnabled -> SettingItem(
-            title = { Text(SettingsStrings.smartFilterOff) },
-            description = { Text(SettingsStrings.smartFilterOffDescription) },
-        )
+        !filterEnabled -> {
+            SettingItem(
+                title = { Text(SettingsStrings.smartFilterOff) },
+                description = { Text(SettingsStrings.smartFilterOffDescription) },
+            )
+        }
 
-        stats is LoadState.Failed -> SettingItem(
-            title = { Text(SettingsStrings.filterStatsFailed) },
-            description = { Text(stats.message, color = MaterialTheme.colorScheme.error) },
-            endAction = { AppTextButton(text = SettingsStrings.retry, onClick = onRetry) },
-        )
+        stats is LoadState.Failed -> {
+            SettingItem(
+                title = { Text(SettingsStrings.filterStatsFailed) },
+                description = { Text(stats.message, color = MaterialTheme.colorScheme.error) },
+                endAction = { AppTextButton(text = SettingsStrings.retry, onClick = onRetry) },
+            )
+        }
 
         stats is LoadState.Ready -> {
             val value = stats.value
+            val percentage = if (value.totalRecords == 0) 0 else (100.0 * value.filteredCount / value.totalRecords).roundToInt()
             SettingItem(
                 title = { Text(SettingsStrings.filteredDuplicateCount(value.filteredCount)) },
                 description = {
-                    Text(SettingsStrings.exposureStatistics(value.totalRecords, (value.filterRate * 100).roundToInt()))
+                    Text(SettingsStrings.exposureStatistics(value.totalRecords, percentage))
                 },
             )
         }
 
-        else -> SettingItem(
-            title = { Text(SettingsStrings.filterStatistics) },
-            description = { Text(SettingsStrings.readingData) },
-            endAction = {
-                AppSpinner(
-                    size = AppDimens.InlineSpinnerSize,
-                    modifier = Modifier.padding(horizontal = AppDimens.Space16),
-                )
-            },
-        )
+        else -> {
+            SettingItem(
+                title = { Text(SettingsStrings.filterStatistics) },
+                description = { Text(SettingsStrings.readingData) },
+                endAction = {
+                    AppSpinner(
+                        size = AppDimens.InlineSpinnerSize,
+                        modifier = Modifier.padding(horizontal = AppDimens.Space16),
+                    )
+                },
+            )
+        }
     }
 }
 

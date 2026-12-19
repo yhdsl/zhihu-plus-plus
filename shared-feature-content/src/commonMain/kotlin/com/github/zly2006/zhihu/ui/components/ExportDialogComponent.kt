@@ -45,12 +45,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.zly2006.zhihu.i18n.ContentStrings
+import com.github.zly2006.zhihu.runtime.platform.rememberSettingsStore
+import com.github.zly2006.zhihu.util.ARTICLE_EXPORT_IMAGE_WIDTH_KEY
+import com.github.zly2006.zhihu.util.ArticleExportImageWidth
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -59,25 +65,47 @@ import kotlin.math.roundToInt
 @Composable
 fun ExportDialogComponent(
     showDialog: Boolean,
-    isHtmlExportSupported: Boolean,
-    isImageExportSupported: Boolean,
-    isPdfExportSupported: Boolean,
     onDismiss: () -> Unit,
     onExportPdf: suspend (includeAppAttribution: Boolean, onComplete: (Boolean) -> Unit) -> Unit,
     onExportHtml: suspend (includeAppAttribution: Boolean, onComplete: (Boolean) -> Unit) -> Unit,
-    onExportImage: suspend (includeAppAttribution: Boolean, onComplete: (Boolean) -> Unit) -> Unit,
+    onExportImage: suspend (
+        includeAppAttribution: Boolean,
+        width: ArticleExportImageWidth,
+        onComplete: (Boolean) -> Unit,
+    ) -> Unit,
     onExportMarkdown: suspend () -> Boolean,
     onExportImageWithComments: suspend (
         commentCount: Int,
         includeAppAttribution: Boolean,
+        width: ArticleExportImageWidth,
         onComplete: (Boolean) -> Unit,
     ) -> Unit,
 ) {
     if (showDialog) {
         val coroutineScope = rememberCoroutineScope()
+        val settings = rememberSettingsStore()
         val commentCount = rememberSliderState(value = 3f, steps = 9, trackRange = 0f..10f)
         var isExporting by remember { mutableStateOf(false) }
         var includeAppAttribution by remember { mutableStateOf(true) }
+        var imageWidth by remember(settings) {
+            mutableStateOf(ArticleExportImageWidth.fromSetting(settings.getStringOrNull(ARTICLE_EXPORT_IMAGE_WIDTH_KEY)))
+        }
+
+        fun complete(success: Boolean) {
+            if (success) onDismiss()
+        }
+
+        fun export(start: CoroutineStart = CoroutineStart.DEFAULT, action: suspend () -> Unit) {
+            if (isExporting) return
+            isExporting = true
+            coroutineScope.launch(start = start) {
+                try {
+                    action()
+                } finally {
+                    isExporting = false
+                }
+            }
+        }
 
         AppAlertDialog(
             onDismissRequest = { if (!isExporting) onDismiss() },
@@ -90,192 +118,33 @@ fun ExportDialogComponent(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        onClick = {
-                            if (!isExporting) {
-                                isExporting = true
-                                coroutineScope.launch {
-                                    try {
-                                        onExportPdf(includeAppAttribution) { success -> if (success) onDismiss() }
-                                    } finally {
-                                        isExporting = false
-                                    }
-                                }
-                            }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        enabled = isPdfExportSupported && !isExporting,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AppIcon(
-                                Icons.Filled.PictureAsPdf,
-                                contentDescription = null,
-                                modifier = Modifier.size(24.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Column {
-                                Text(
-                                    text = ContentStrings.exportPdf,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    text = ContentStrings.exportPdfHelp,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        onClick = {
-                            if (!isExporting) {
-                                isExporting = true
-                                coroutineScope.launch {
-                                    try {
-                                        onExportHtml(includeAppAttribution) { success ->
-                                            if (success) {
-                                                onDismiss()
-                                            }
-                                        }
-                                    } finally {
-                                        isExporting = false
-                                    }
-                                }
-                            }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        enabled = isHtmlExportSupported && !isExporting,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AppIcon(
-                                Icons.Filled.GetApp,
-                                contentDescription = null,
-                                modifier = Modifier.size(24.dp),
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Column {
-                                Text(
-                                    text = ContentStrings.exportHtml,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                )
-                                Text(
-                                    text = ContentStrings.exportOfflineImagesHelp,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                )
-                            }
-                        }
-                    }
-
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        onClick = {
-                            if (!isExporting) {
-                                isExporting = true
-                                coroutineScope.launch {
-                                    try {
-                                        onExportImage(includeAppAttribution) { success ->
-                                            if (success) {
-                                                onDismiss()
-                                            }
-                                        }
-                                    } finally {
-                                        isExporting = false
-                                    }
-                                }
-                            }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        enabled = isImageExportSupported && !isExporting,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AppIcon(
-                                Icons.Filled.Image,
-                                contentDescription = null,
-                                modifier = Modifier.size(24.dp),
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Text(
-                                text = ContentStrings.exportImage,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                        }
-                    }
-
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        onClick = {
-                            if (!isExporting) {
-                                isExporting = true
-                                // 浏览器剪贴板写入必须从本次点击直接发起，之后再等待异步结果。
-                                coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                    try {
-                                        if (onExportMarkdown()) onDismiss()
-                                    } finally {
-                                        isExporting = false
-                                    }
-                                }
-                            }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
+                    ExportOption(
+                        title = ContentStrings.exportPdf,
+                        description = ContentStrings.exportPdfHelp,
+                        icon = Icons.Filled.PictureAsPdf,
                         enabled = !isExporting,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AppIcon(
-                                Icons.Filled.ContentCopy,
-                                contentDescription = null,
-                                modifier = Modifier.size(24.dp),
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Text(
-                                text = ContentStrings.copyMarkdown,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                        }
-                    }
+                        onClick = { export { onExportPdf(includeAppAttribution, ::complete) } },
+                    )
+                    ExportOption(
+                        title = ContentStrings.exportHtml,
+                        description = ContentStrings.exportOfflineImagesHelp,
+                        icon = Icons.Filled.GetApp,
+                        enabled = !isExporting,
+                        onClick = { export { onExportHtml(includeAppAttribution, ::complete) } },
+                    )
+                    ExportOption(
+                        title = ContentStrings.exportImage,
+                        icon = Icons.Filled.Image,
+                        enabled = !isExporting,
+                        onClick = { export { onExportImage(includeAppAttribution, imageWidth, ::complete) } },
+                    )
+                    ExportOption(
+                        title = ContentStrings.copyMarkdown,
+                        icon = Icons.Filled.ContentCopy,
+                        enabled = !isExporting,
+                        // 浏览器剪贴板写入必须从本次点击直接发起。
+                        onClick = { export(CoroutineStart.UNDISPATCHED) { complete(onExportMarkdown()) } },
+                    )
 
                     Spacer(modifier = Modifier.height(16.dp))
 
@@ -304,57 +173,46 @@ fun ExportDialogComponent(
                         )
                     }
 
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
+                    ExportOption(
+                        title = ContentStrings.exportImageWithComments,
+                        icon = Icons.Filled.GetApp,
+                        enabled = !isExporting,
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        verticalPadding = 8.dp,
                         onClick = {
-                            if (!isExporting) {
-                                isExporting = true
-                                coroutineScope.launch {
-                                    try {
-                                        onExportImageWithComments(commentCount.value.roundToInt(), includeAppAttribution) { success ->
-                                            if (success) {
-                                                onDismiss()
-                                            }
-                                        }
-                                    } finally {
-                                        isExporting = false
-                                    }
-                                }
-                            }
+                            export { onExportImageWithComments(commentCount.value.roundToInt(), includeAppAttribution, imageWidth, ::complete) }
                         },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        enabled = isImageExportSupported && !isExporting,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AppIcon(
-                                Icons.Filled.GetApp,
-                                contentDescription = null,
-                                modifier = Modifier.size(24.dp),
-                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            )
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Text(
-                                text = ContentStrings.exportImageWithComments,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            )
-                        }
-                    }
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // 两种图片导出共用；只改变每行字数，其余排版不变。
+                    Text(
+                        text = ContentStrings.exportImageWidth,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    )
+                    AppSegmentedControl(
+                        options = listOf(
+                            ContentStrings.exportImageWidthNarrow,
+                            ContentStrings.exportImageWidthStandard,
+                            ContentStrings.exportImageWidthWide,
+                        ),
+                        selectedIndex = imageWidth.ordinal,
+                        onSelect = { index ->
+                            imageWidth = ArticleExportImageWidth.entries[index]
+                            settings.putString(ARTICLE_EXPORT_IMAGE_WIDTH_KEY, imageWidth.name)
+                        },
+                        enabled = !isExporting,
+                    )
 
                     Spacer(modifier = Modifier.height(16.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth().toggleable(
                             value = includeAppAttribution,
-                            enabled = (isHtmlExportSupported || isImageExportSupported || isPdfExportSupported) && !isExporting,
+                            enabled = !isExporting,
                             role = Role.Checkbox,
                             onValueChange = { includeAppAttribution = it },
                         ),
@@ -364,7 +222,7 @@ fun ExportDialogComponent(
                             checked = includeAppAttribution,
                             onCheckedChange = null,
                             modifier = Modifier.clearAndSetSemantics { },
-                            enabled = (isHtmlExportSupported || isImageExportSupported || isPdfExportSupported) && !isExporting,
+                            enabled = !isExporting,
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
@@ -391,5 +249,36 @@ fun ExportDialogComponent(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun ExportOption(
+    title: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    description: String? = null,
+    containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
+    verticalPadding: Dp = 4.dp,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(vertical = verticalPadding),
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = containerColor,
+        enabled = enabled,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AppIcon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
+            Spacer(modifier = Modifier.width(16.dp))
+            Column {
+                Text(text = title, style = MaterialTheme.typography.bodyLarge)
+                if (description != null) Text(text = description, style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }

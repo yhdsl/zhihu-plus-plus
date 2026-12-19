@@ -96,15 +96,18 @@ import com.github.zly2006.zhihu.ui.state.rememberAccountCoroutineScope
 import com.github.zly2006.zhihu.ui.state.rememberVisitViewModelStoreOwner
 import com.github.zly2006.zhihu.ui.subscreens.PREF_FONT_SIZE
 import com.github.zly2006.zhihu.util.formatDailyDate
-import com.github.zly2006.zhihu.util.twoDigitString
 import com.github.zly2006.zhihu.viewmodel.DailyViewModel
 import com.github.zly2006.zhihu.viewmodel.DailyVisitState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.format
 import kotlinx.datetime.toLocalDateTime
+import kotlinx.datetime.todayIn
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -174,7 +177,7 @@ fun DailyScreen(
     AccountLaunchedEffect(showDatePicker, pendingDateSelection) {
         if (showDatePicker) return@AccountLaunchedEffect
         val selectedDate = pendingDateSelection ?: return@AccountLaunchedEffect
-        /** 平台日期弹窗关闭后等一帧归还焦点与测量，再替换页面。 */
+        // 平台日期弹窗关闭后等一帧归还焦点与测量，再替换页面。
         withFrameNanos { }
         viewModel.loadDate(httpClient, selectedDate)
         if (viewModel.error == null) listState.scrollToItem(0)
@@ -192,23 +195,15 @@ fun DailyScreen(
     }
 
     AccountLaunchedEffect(scrollToTopTrigger, isActive) {
-        val action = topLevelReselectAction(
-            triggerDelta = scrollToTopTrigger - cachedScrollToTopTrigger,
-            isAtTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0,
-        )
-        if (isActive) {
-            when (action) {
-                TopLevelReselectAction.Refresh -> doRefresh()
-                TopLevelReselectAction.ScrollToTop -> listState.animateScrollToItem(0)
-                null -> {}
-            }
-        }
+        if (isActive) listState.handleTabReselect(scrollToTopTrigger - cachedScrollToTopTrigger, doRefresh)
         cachedScrollToTopTrigger = scrollToTopTrigger
     }
 
     if (showDatePicker) {
+        // 日期选择器用 UTC 零点表示日历日，不是用户所在时区的时间戳。
+        val today = remember { Clock.System.todayIn(TimeZone.currentSystemDefault()) }
         val datePickerState = rememberDatePickerState(
-            initialSelectedDateMillis = Clock.System.now().toEpochMilliseconds(),
+            initialSelectedDateMillis = today.atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds(),
         )
         val confirmDateSelection: () -> Unit = {
             showDatePicker = false
@@ -425,7 +420,7 @@ fun DailyScreen(
                                         )
                                     }
                                 }
-                                /** 分页阈值与可见日期定位依赖每日一个 lazy item。 */
+                                // 分页阈值与可见日期定位依赖每日一个 lazy item。
                                 item(key = "group_${section.date}") {
                                     Column {
                                         section.stories.forEach { story ->
@@ -596,15 +591,11 @@ fun DailyStoryCard(
     }
 }
 
-private fun formatDailyDatePickerSelection(millis: Long): String {
-    val date = Instant
-        .fromEpochMilliseconds(millis)
-        .toLocalDateTime(TimeZone.currentSystemDefault())
-        .date
-    return date.year.toString().padStart(4, '0') +
-        (date.month.ordinal + 1).twoDigitString() +
-        date.day.twoDigitString()
-}
+private fun formatDailyDatePickerSelection(millis: Long): String = Instant
+    .fromEpochMilliseconds(millis)
+    .toLocalDateTime(TimeZone.UTC)
+    .date
+    .format(LocalDate.Formats.ISO_BASIC)
 
 private const val DAILY_SCREEN_TITLE_TAG = "daily_screen_title"
 private const val DAILY_SCREEN_DATE_PICKER_BUTTON_TAG = "daily_screen_date_picker_button"

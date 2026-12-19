@@ -27,14 +27,8 @@ actual val platformBottomBarItemLimit: Int? = null
 actual val platformName = "Web"
 actual val isJvm = false
 actual val isNative = false
-actual val isAigcVoteSupported = true
 actual val isLiteVariant = false
 actual val isBlocklistNlpSupported = true
-actual val isArticleHtmlExportSupported = true
-actual val isArticleImageExportSupported = true
-actual val isArticlePdfExportSupported = true
-actual val isPageTurnSupported = true
-actual val isAnswerSwipeSupported = true
 actual val defaultAnswerSwitchMode: String = "vertical"
 actual val platformKeywordSemanticMatcher: KeywordSemanticMatcher?
     get() = OfflineNlpController.takeIf { it.state.value == OfflineNlpModelState.Ready }

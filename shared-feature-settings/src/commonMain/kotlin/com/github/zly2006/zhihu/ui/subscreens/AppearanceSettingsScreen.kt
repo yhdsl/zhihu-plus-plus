@@ -80,6 +80,8 @@ import com.github.zly2006.zhihu.ui.components.appGlassRenderingSupported
 import com.github.zly2006.zhihu.ui.rememberSetting
 import kotlin.math.roundToInt
 
+private enum class ColorPickerTarget { Accent, Background, Browser }
+
 const val APPEARANCE_SETTINGS_BACK_BUTTON_TAG = "appearance_settings_back_button"
 
 const val PREF_VOLUME_KEY_PAGE_TURN = "volumeKeyPageTurn"
@@ -88,7 +90,6 @@ const val APPEARANCE_SETTINGS_START_DESTINATION_TAG = "appearanceSettings.startD
 const val APPEARANCE_SETTINGS_ANSWER_DOUBLE_TAP_TAG = "appearanceSettings.answerDoubleTap"
 const val APPEARANCE_SETTINGS_ANSWER_SWITCH_SENSITIVITY_TAG = "appearanceSettings.answerSwitchSensitivity"
 const val APPEARANCE_SETTINGS_USE_WEBVIEW_TAG = "appearanceSettings.useWebView"
-const val APPEARANCE_SETTINGS_TIQIAN_MARKDOWN_TAG = "appearanceSettings.tiqianMarkdown"
 const val APPEARANCE_SETTINGS_WEBVIEW_FONT_TAG = "appearanceSettings.webViewFont"
 const val APPEARANCE_SETTINGS_WEBVIEW_OPTIONS_TAG = "appearanceSettings.webViewOptions"
 const val APPEARANCE_SETTINGS_BOTTOM_BAR_SECTION_KEY = "appearanceSettings.bottomBarSection"
@@ -130,7 +131,7 @@ fun AppearanceSettingsScreen(
     val currentThemeStyle = LocalAppTheme.current.style
     val currentMiuixStyle = LocalAppTheme.current.snapshot.miuixStyle
     val isMiuixSkin = currentThemeStyle == ThemeStyle.MIUIX
-    var appBlurEnabled by rememberSetting(settings, APP_BLUR_PREFERENCE_KEY, true)
+    var appBlurEnabled by rememberSetting(settings, APP_BLUR_PREFERENCE_KEY, false)
 
     /** 固定入页高亮目标，避免切换动态取色时在两行间跳动。 */
     val highlightedKey = remember(requestedKey) {
@@ -138,15 +139,13 @@ fun AppearanceSettingsScreen(
             !isMiuixSkin && requestedKey == MIUIX_STYLE_PREFERENCE_KEY -> THEME_STYLE_PREFERENCE_KEY
             isMiuixSkin && (requestedKey == APPEARANCE_SETTINGS_CUSTOM_COLOR_KEY || requestedKey in MORE_COLOR_OPTION_KEYS || requestedKey == "dynamicColor") -> THEME_STYLE_PREFERENCE_KEY
             useDynamicColor && requestedKey == APPEARANCE_SETTINGS_CUSTOM_COLOR_KEY -> "dynamicColor"
-            requestedKey == FLOATING_BOTTOM_BAR_STYLE_PREFERENCE_KEY && !settings.getBoolean(FLOATING_BOTTOM_BAR_PREFERENCE_KEY, true) -> FLOATING_BOTTOM_BAR_PREFERENCE_KEY
+            requestedKey == FLOATING_BOTTOM_BAR_STYLE_PREFERENCE_KEY && !settings.getBoolean(FLOATING_BOTTOM_BAR_PREFERENCE_KEY, false) -> FLOATING_BOTTOM_BAR_PREFERENCE_KEY
             else -> requestedKey
         }
     }
     var moreColorsExpanded by rememberSaveable { mutableStateOf(requestedKey in MORE_COLOR_OPTION_KEYS) }
 
-    var showColorPicker by remember { mutableStateOf(false) }
-    var showBackgroundColorPicker by remember { mutableStateOf(false) }
-    var showBrowserColorPicker by remember { mutableStateOf(false) }
+    var colorPicker by remember { mutableStateOf<ColorPickerTarget?>(null) }
     var browserColorArgb by rememberSetting(settings, BROWSER_TOOLBAR_COLOR_PREFERENCE_KEY, DEFAULT_BROWSER_TOOLBAR_COLOR)
 
     DisposableEffect(Unit) {
@@ -162,19 +161,19 @@ fun AppearanceSettingsScreen(
         highlightedKey = highlightedKey,
         scrollTag = APPEARANCE_SETTINGS_SCROLL_TAG,
         overlays = {
-            if (showColorPicker) {
+            if (colorPicker == ColorPickerTarget.Accent) {
                 ColorPickerDialog(
                     title = SettingsStrings.themeColorPicker,
                     initialColor = LocalAppTheme.current.customColor,
-                    onDismiss = { showColorPicker = false },
+                    onDismiss = { colorPicker = null },
                     onColorSelected = { color ->
                         settings.putInt("customThemeColor", color.toArgb())
                         userMessages.showShortMessage(SettingsStrings.themeColorSaved)
-                        showColorPicker = false
+                        colorPicker = null
                     },
                 )
             }
-            if (showBackgroundColorPicker) {
+            if (colorPicker == ColorPickerTarget.Background) {
                 val isDark = LocalAppTheme.current.isDarkTheme
                 ColorPickerDialog(
                     title = SettingsStrings.backgroundColorPicker,
@@ -184,15 +183,15 @@ fun AppearanceSettingsScreen(
                         MaterialTheme.colorScheme.surfaceContainer,
                         if (isDark) Color.Black else null,
                     ),
-                    onDismiss = { showBackgroundColorPicker = false },
+                    onDismiss = { colorPicker = null },
                     onColorSelected = { color ->
                         settings.putInt(if (isDark) "backgroundColorDark" else "backgroundColorLight", color.toArgb())
                         userMessages.showShortMessage(SettingsStrings.backgroundColorSaved)
-                        showBackgroundColorPicker = false
+                        colorPicker = null
                     },
                 )
             }
-            if (showBrowserColorPicker) {
+            if (colorPicker == ColorPickerTarget.Browser) {
                 ColorPickerDialog(
                     title = SettingsStrings.browserColorPicker,
                     initialColor = Color(browserColorArgb),
@@ -204,11 +203,11 @@ fun AppearanceSettingsScreen(
                         Color(0xFFFF9800),
                         Color(0xFF9C27B0),
                     ),
-                    onDismiss = { showBrowserColorPicker = false },
+                    onDismiss = { colorPicker = null },
                     onColorSelected = { color ->
                         browserColorArgb = color.toArgb()
                         userMessages.showShortMessage(SettingsStrings.browserColorSaved)
-                        showBrowserColorPicker = false
+                        colorPicker = null
                     },
                 )
             }
@@ -217,7 +216,7 @@ fun AppearanceSettingsScreen(
         SettingItemGroup(title = SettingsStrings.theme) {
             val themeStyles = ThemeStyle.entries
 
-            /** 弹层退出与换皮同帧会向已销毁的 NavigationEventDispatcher 注册 BackHandler，故不用弹层选择器。 */
+            // 弹层退出与换皮同帧会向已销毁的 NavigationEventDispatcher 注册 BackHandler，故不用弹层选择器。
             SettingItem(
                 title = { Text(SettingsStrings.interfaceSkin) },
                 description = { Text(if (isMiuixSkin) SettingsStrings.miuixSkinDescription else SettingsStrings.materialSkinDescription) },
@@ -317,12 +316,12 @@ fun AppearanceSettingsScreen(
                 )
             }
 
-            /** 分组只为直接子项留间距；包进同一 Column 会使行贴合，故逐行动画。 */
+            // 分组只为直接子项留间距；包进同一 Column 会使行贴合，故逐行动画。
             AnimatedVisibility(visible = !isMiuixSkin && !useDynamicColor) {
                 SettingItem(
                     title = { Text(SettingsStrings.customThemeColor) },
                     description = { Text(SettingsStrings.customThemeColorDescription) },
-                    onClick = { showColorPicker = true },
+                    onClick = { colorPicker = ColorPickerTarget.Accent },
                     endAction = { ColorSwatch(LocalAppTheme.current.customColor, MaterialTheme.colorScheme.outline) },
                     settingKey = APPEARANCE_SETTINGS_CUSTOM_COLOR_KEY,
                 )
@@ -399,7 +398,7 @@ fun AppearanceSettingsScreen(
                     SettingItem(
                         title = { Text(SettingsStrings.customBackgroundColor) },
                         description = { Text(if (LocalAppTheme.current.isDarkTheme) SettingsStrings.darkBackgroundColor else SettingsStrings.lightBackgroundColor) },
-                        onClick = { showBackgroundColorPicker = true },
+                        onClick = { colorPicker = ColorPickerTarget.Background },
                         endAction = { ColorSwatch(LocalAppTheme.current.backgroundColor, MaterialTheme.colorScheme.outlineVariant) },
                         settingKey = APPEARANCE_SETTINGS_BACKGROUND_COLOR_KEY,
                     )
@@ -408,7 +407,7 @@ fun AppearanceSettingsScreen(
                     SettingItem(
                         title = { Text(SettingsStrings.openBrowserThemeColor) },
                         description = { Text(SettingsStrings.browserToolbarColorDescription) },
-                        onClick = { showBrowserColorPicker = true },
+                        onClick = { colorPicker = ColorPickerTarget.Browser },
                         endAction = { ColorSwatch(Color(browserColorArgb), MaterialTheme.colorScheme.outlineVariant) },
                         settingKey = APPEARANCE_SETTINGS_BROWSER_COLOR_KEY,
                     )
@@ -450,7 +449,7 @@ fun AppearanceSettingsScreen(
                 settingKey = APP_BLUR_PREFERENCE_KEY,
             )
 
-            var floatingBottomBar by rememberSetting(settings, FLOATING_BOTTOM_BAR_PREFERENCE_KEY, true)
+            var floatingBottomBar by rememberSetting(settings, FLOATING_BOTTOM_BAR_PREFERENCE_KEY, false)
             SettingItemWithSwitch(
                 title = { Text(SettingsStrings.floatingBottomBar) },
                 description = { Text(if (sharedNavigationAvailable) SettingsStrings.floatingBottomBarDescription else PlatformStrings.sharedNavigationOnly) },

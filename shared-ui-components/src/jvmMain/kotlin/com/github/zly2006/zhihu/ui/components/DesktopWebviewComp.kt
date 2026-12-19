@@ -46,11 +46,12 @@ fun DesktopWebviewComp(
     val cookiesChanged = rememberUpdatedState(onCookiesChanged)
     val navigation = rememberUpdatedState(onNavigation)
     val documentReady = rememberUpdatedState(onDocumentReady)
+    val menuStyle = desktopWebContextMenuStyle()
     val panel = remember { JFXPanel() }
     val sessionRef = remember(panel) { AtomicReference<DesktopWebviewSession?>() }
     val disposed = remember(panel) { AtomicBoolean(false) }
     DisposableEffect(panel) {
-        /** JavaFX 工具包退出后无法重新打开登录窗口。 */
+        // JavaFX 工具包退出后无法重新打开登录窗口。
         Platform.setImplicitExit(false)
         onDispose {
             disposed.set(true)
@@ -78,6 +79,7 @@ fun DesktopWebviewComp(
                         sessionRef.set(it)
                         jfxPanel.scene = Scene(it.view)
                     }
+                jfxPanel.scene?.updateDesktopWebContextMenuStyle(menuStyle)
                 session.load(url, userAgent, initialCookies)
             }
         },

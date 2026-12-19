@@ -19,7 +19,6 @@ package com.github.zly2006.zhihu.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -61,7 +60,6 @@ import com.github.zly2006.zhihu.i18n.ContentStrings
 import com.github.zly2006.zhihu.navigation.LocalNavigator
 import com.github.zly2006.zhihu.runtime.environment.rememberPageEnvironment
 import com.github.zly2006.zhihu.runtime.platform.rememberUserMessageSink
-import com.github.zly2006.zhihu.ui.components.AppAlertDialog
 import com.github.zly2006.zhihu.ui.components.AppCompactTopBar
 import com.github.zly2006.zhihu.ui.components.AppDimens
 import com.github.zly2006.zhihu.ui.components.AppDropdownMenu
@@ -74,7 +72,6 @@ import com.github.zly2006.zhihu.ui.components.AppLoadStateContent
 import com.github.zly2006.zhihu.ui.components.AppPullToRefreshBox
 import com.github.zly2006.zhihu.ui.components.AppScaffold
 import com.github.zly2006.zhihu.ui.components.AppSpinner
-import com.github.zly2006.zhihu.ui.components.AppTextButton
 import com.github.zly2006.zhihu.ui.components.DraggableRefreshButton
 import com.github.zly2006.zhihu.ui.components.emptyRefreshViewport
 import com.github.zly2006.zhihu.ui.state.rememberAccountCoroutineScope
@@ -136,7 +133,7 @@ fun CollectionBrowseScreen(
         ?.takeIf { it > 0 }
         ?: contentViewModel?.collection?.itemCount
         ?: 0
-    val sourceDisplayItems = contentViewModel?.displayItems?.toList().orEmpty()
+    val sourceDisplayItems = contentViewModel?.displayItems.orEmpty()
     val orderedDisplayItems = remember(
         sourceDisplayItems,
         randomMode,
@@ -169,24 +166,17 @@ fun CollectionBrowseScreen(
             }
         }
     }
+
+    fun canRefresh() = isActive && !collectionsViewModel.isLoading && contentViewModel?.isLoading != true
+
+    fun refresh() {
+        if (useLocalCollections || !canRefresh()) return
+        collectionsViewModel.refresh(environment)
+        if (randomMode) randomSeed = Random.nextInt() else contentViewModel?.refresh(environment)
+    }
+
     LaunchedEffect(scrollToTopTrigger) {
-        when (
-            topLevelReselectAction(
-                triggerDelta = scrollToTopTrigger - cachedScrollToTopTrigger,
-                isAtTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0,
-            )
-        ) {
-            TopLevelReselectAction.Refresh if !useLocalCollections -> {
-                collectionsViewModel.refresh(environment)
-                if (randomMode) {
-                    randomSeed = Random.nextInt()
-                } else {
-                    contentViewModel?.refresh(environment)
-                }
-            }
-            TopLevelReselectAction.ScrollToTop -> listState.animateScrollToItem(0)
-            TopLevelReselectAction.Refresh, null -> Unit
-        }
+        listState.handleTabReselect(scrollToTopTrigger - cachedScrollToTopTrigger, ::refresh)
         cachedScrollToTopTrigger = scrollToTopTrigger
     }
 
@@ -254,6 +244,20 @@ fun CollectionBrowseScreen(
                                         },
                                 )
                             }
+                            if (!useLocalCollections && (collectionsViewModel.hasNextPage || collectionsViewModel.errorMessage != null)) {
+                                val retry = collectionsViewModel.errorMessage != null
+                                AppDropdownMenuItem(
+                                    text = when {
+                                        collectionsViewModel.isLoading -> ContentStrings.loading
+                                        retry -> ContentStrings.retry
+                                        else -> ContentStrings.loadMore
+                                    },
+                                    enabled = !collectionsViewModel.isLoading && collectionsViewModel.deletingCollectionId == null,
+                                    onClick = {
+                                        if (retry) collectionsViewModel.retry(environment) else collectionsViewModel.loadMore(environment)
+                                    },
+                                )
+                            }
                         }
                     }
                     AppIconToggleButton(
@@ -295,6 +299,7 @@ fun CollectionBrowseScreen(
                     content = {},
                 )
             }
+
             collections.isEmpty() && (useLocalCollections || collectionsViewModel.isEnd || collectionsViewModel.isRefreshingPage) -> {
                 @Composable
                 fun EmptyCollections(modifier: Modifier) {
@@ -319,6 +324,7 @@ fun CollectionBrowseScreen(
                     }
                 }
             }
+
             contentViewModel == null -> {
                 Box(
                     modifier = Modifier
@@ -329,6 +335,7 @@ fun CollectionBrowseScreen(
                     AppSpinner(modifier = Modifier.testTag(COLLECTION_BROWSE_LOADING_COLLECTIONS_TAG))
                 }
             }
+
             else -> {
                 val showEmptyState = contentViewModel.allData.isEmpty() && contentViewModel.isEnd
                 val viewportPadding = PaddingValues(bottom = LocalReadingPlayerOverlayPadding.current)
@@ -374,7 +381,7 @@ fun CollectionBrowseScreen(
                             preferenceName = "collectionRandomRefresh",
                             initiallyOnLeft = !useLocalCollections && LocalLayoutDirection.current == LayoutDirection.Ltr,
                             onClick = {
-                                randomSeed = Random.nextInt()
+                                if (canRefresh()) randomSeed = Random.nextInt()
                             },
                         ) {
                             if (contentViewModel.isLoading) {
@@ -389,13 +396,11 @@ fun CollectionBrowseScreen(
                     Box(modifier) { content(viewportPadding) }
                 } else {
                     AppPullToRefreshBox(
-                        isRefreshing = collectionsViewModel.isLoading || contentViewModel.isLoading,
+                        isRefreshing = collectionsViewModel.isRefreshingPage || contentViewModel.isRefreshingPage,
+                        refreshEnabled = canRefresh(),
                         scrollState = listState.takeUnless { showEmptyState },
                         contentPadding = viewportPadding,
-                        onRefresh = {
-                            collectionsViewModel.refresh(environment)
-                            if (randomMode) randomSeed = Random.nextInt() else contentViewModel.refresh(environment)
-                        },
+                        onRefresh = ::refresh,
                         modifier = modifier.testTag(COLLECTION_BROWSE_PULL_TO_REFRESH_TAG),
                     ) { content(it) }
                 }
@@ -404,54 +409,22 @@ fun CollectionBrowseScreen(
     }
 
     collectionPendingDeletion?.let { collection ->
-        val isDeleting = collectionsViewModel.deletingCollectionId != null
-        AppAlertDialog(
-            modifier = Modifier.testTag("collection_browse_delete_dialog_${collection.id}"),
-            onDismissRequest = {
-                if (!isDeleting) {
-                    collectionPendingDeletion = null
-                }
-            },
-            title = { Text(ContentStrings.deleteCollection) },
-            text = {
-                Column {
-                    Text(ContentStrings.deleteCollectionConfirm(collection.title))
-                    collectionsViewModel.deleteCollectionError?.let { error ->
-                        Text(
-                            text = error,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
+        DeleteCollectionDialog(
+            collection = collection,
+            viewModel = collectionsViewModel,
+            tagPrefix = "collection_browse",
+            onDismiss = { collectionPendingDeletion = null },
+            onConfirm = {
+                coroutineScope.launch {
+                    if (collectionsViewModel.deleteCollection(environment, collection)) {
+                        if (selectedCollectionId == collection.id) {
+                            selectedCollectionId = pickDefaultCollectionId(collections.filterNot { it.id == collection.id })
+                        }
+                        collectionsViewModel.refresh(environment)
+                        collectionPendingDeletion = null
+                        userMessages.showShortMessage(ContentStrings.collectionDeleted)
                     }
                 }
-            },
-            confirmButton = {
-                AppTextButton(
-                    text = if (isDeleting) ContentStrings.deleting else ContentStrings.delete,
-                    onClick = {
-                        coroutineScope.launch {
-                            if (collectionsViewModel.deleteCollection(environment, collection)) {
-                                if (selectedCollectionId == collection.id) {
-                                    selectedCollectionId = pickDefaultCollectionId(
-                                        collections.filterNot { it.id == collection.id },
-                                    )
-                                }
-                                collectionsViewModel.refresh(environment)
-                                collectionPendingDeletion = null
-                                userMessages.showShortMessage(ContentStrings.collectionDeleted)
-                            }
-                        }
-                    },
-                    modifier = Modifier.testTag("collection_browse_delete_confirm_${collection.id}"),
-                    enabled = !isDeleting,
-                )
-            },
-            dismissButton = {
-                AppTextButton(
-                    text = ContentStrings.cancel,
-                    onClick = { collectionPendingDeletion = null },
-                    enabled = !isDeleting,
-                )
             },
         )
     }

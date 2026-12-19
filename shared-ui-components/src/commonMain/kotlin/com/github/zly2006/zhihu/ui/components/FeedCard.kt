@@ -46,8 +46,10 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -60,13 +62,13 @@ import com.github.zly2006.zhihu.data.Feed
 import com.github.zly2006.zhihu.data.FeedDisplayItem
 import com.github.zly2006.zhihu.data.navDestination
 import com.github.zly2006.zhihu.data.plainSearchText
+import com.github.zly2006.zhihu.data.prepareNavigation
 import com.github.zly2006.zhihu.data.target
 import com.github.zly2006.zhihu.i18n.DomainStrings
 import com.github.zly2006.zhihu.i18n.ReaderStrings
 import com.github.zly2006.zhihu.i18n.WidgetsStrings
 import com.github.zly2006.zhihu.navigation.LocalNavigator
 import com.github.zly2006.zhihu.navigation.NavDestination
-import com.github.zly2006.zhihu.navigation.withReadingQueueSource
 import com.github.zly2006.zhihu.platform.UserMessageDuration
 import com.github.zly2006.zhihu.runtime.platform.rememberSettingsStore
 import com.github.zly2006.zhihu.runtime.platform.rememberUserMessageSink
@@ -99,10 +101,10 @@ fun FeedCard(
     titleTrailingContent: (@Composable () -> Unit)? = null,
     cardBody: (@Composable (showImages: Boolean, moreMenu: @Composable () -> Unit) -> Unit)? = null,
     prominentMetadata: (@Composable () -> Unit)? = null,
-    showMoreMenu: Boolean = true,
     /** 卡片点击执行原地操作（例如批量选择）时，用实际命令代替「查看内容」。 */
     previewActionLabel: String? = null,
     previewActionEnabled: Boolean = true,
+    detailsContent: (@Composable () -> Unit)? = null,
     /**
      * 默认点击行为：优先跳转到信息流条目的详情页；如果只能识别为外链则打开外链，否则提示暂不支持。
      */
@@ -133,7 +135,7 @@ fun FeedCard(
                 .Builder(imageContext)
                 .data(it)
                 .apply {
-                    /** 部分缩略图拒绝非浏览器 UA；Web 由浏览器设置该请求头。 */
+                    // 部分缩略图拒绝非浏览器 UA；Web 由浏览器设置该请求头。
                     if (!PlatformUtils.IS_BROWSER) httpHeaders(NetworkHeaders.Builder().set("User-Agent", "Mozilla/5.0").build())
                 }.build()
         }
@@ -147,7 +149,7 @@ fun FeedCard(
         .orEmpty()
     val isSelected = item.navDestination != null && item.navDestination == selectedDestination
     val performClick: (FeedDisplayItem) -> Unit = { clickedItem ->
-        val destination = clickedItem.navDestination?.withReadingQueueSource(readingQueueSourceId)
+        val destination = clickedItem.prepareNavigation(readingQueueSourceId)
         if (onClick != null) {
             onClick(clickedItem, destination)
         } else {
@@ -162,7 +164,7 @@ fun FeedCard(
         }
     }
     val moreMenu: @Composable () -> Unit = {
-        if (showMoreMenu) FeedCardMenuBox(item, showMenu, { showMenu = it }, menuItems)
+        FeedCardMenuBox(item, showMenu, { showMenu = it }, menuItems)
     }
     val cardContent: @Composable () -> Unit = {
         if (cardBody != null && !item.isFiltered) {
@@ -177,6 +179,7 @@ fun FeedCard(
                 showSourceLabel = showSourceLabel,
                 titleTrailingContent = titleTrailingContent,
                 prominentMetadata = prominentMetadata,
+                detailsContent = detailsContent,
             )
         }
     }
@@ -208,9 +211,15 @@ fun FeedCard(
     FeedItemSurface(
         modifier = modifier
             .focusRequester(cardFocus)
-            .semantics {
+            .semantics(mergeDescendants = true) {
                 contentDescription = cardLabel
                 selected = isSelected
+                customActions = listOf(
+                    CustomAccessibilityAction(WidgetsStrings.moreOptions) {
+                        showMenu = true
+                        true
+                    },
+                )
             },
         horizontalPadding = horizontalPadding,
         onClick = { performClick(item) },

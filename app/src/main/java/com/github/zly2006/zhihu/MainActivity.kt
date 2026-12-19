@@ -61,8 +61,8 @@ import com.github.zly2006.zhihu.data.isZhihuRequestHost
 import com.github.zly2006.zhihu.data.redactDiagnosticText
 import com.github.zly2006.zhihu.i18n.AppLocale
 import com.github.zly2006.zhihu.i18n.HostStrings
+import com.github.zly2006.zhihu.navigation.AndroidArticleNavigationHandoff
 import com.github.zly2006.zhihu.navigation.MainTabs
-import com.github.zly2006.zhihu.navigation.NavDestination
 import com.github.zly2006.zhihu.navigation.WebPage
 import com.github.zly2006.zhihu.navigation.resolveContent
 import com.github.zly2006.zhihu.navigation.resolveNavigationUrl
@@ -79,8 +79,9 @@ import com.github.zly2006.zhihu.runtime.platform.AndroidWindowMessageSink
 import com.github.zly2006.zhihu.runtime.platform.clearShareImageCache
 import com.github.zly2006.zhihu.runtime.platform.rememberUserMessageSink
 import com.github.zly2006.zhihu.runtime.storage.filter.getContentFilterDatabase
+import com.github.zly2006.zhihu.theme.THEME_STYLE_PREFERENCE_KEY
+import com.github.zly2006.zhihu.theme.ThemeStyle
 import com.github.zly2006.zhihu.theme.ZhihuTheme
-import com.github.zly2006.zhihu.ui.AndroidArticleNavigationHandoff
 import com.github.zly2006.zhihu.ui.AndroidZhihuMain
 import com.github.zly2006.zhihu.ui.ZhihuMainNavigationCoordinator
 import com.github.zly2006.zhihu.ui.ZhihuMainTabsState
@@ -101,7 +102,6 @@ import com.github.zly2006.zhihu.updater.UpdateManager
 import com.github.zly2006.zhihu.util.ContinuousUsageReminderManager
 import com.github.zly2006.zhihu.util.EmojiManager
 import com.github.zly2006.zhihu.util.PowerSaveModeCompat
-import com.github.zly2006.zhihu.util.ZHIHU_WEB_ZSE93
 import com.github.zly2006.zhihu.util.clipboardManager
 import com.github.zly2006.zhihu.util.enableEdgeToEdgeCompat
 import com.github.zly2006.zhihu.util.telemetry
@@ -127,13 +127,18 @@ open class ZhihuApplication :
 
     override fun onCreate() {
         super.onCreate()
-        applySavedAppLanguage(androidSettingsStore(this))
+        val settings = androidSettingsStore(this)
+        applySavedAppLanguage(settings)
         val processName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             Application.getProcessName()
         } else {
             getSystemService(ActivityManager::class.java)?.runningAppProcesses?.firstOrNull { it.pid == Process.myPid() }?.processName
         }
         if (processName != applicationInfo.processName) return
+        // 首次升级延续旧版选中的 Miuix；之后只认新设置，不覆盖手动换肤。
+        if (settings.getStringOrNull(THEME_STYLE_PREFERENCE_KEY) == null && settings.getStringOrNull("ui_style") == "miuix") {
+            settings.putString(THEME_STYLE_PREFERENCE_KEY, ThemeStyle.MIUIX.name)
+        }
         val fatalErrors = FatalErrorHandler(this)
         registerActivityLifecycleCallbacks(fatalErrors)
         Thread.setDefaultUncaughtExceptionHandler(fatalErrors)
@@ -301,7 +306,7 @@ class MainActivity : ComponentActivity() {
                             LaunchedEffect(navHost) {
                                 if (intent.data != null || androidSystemNotifications(this@MainActivity).handles(intent)) handleIntentData(intent)
                             }
-                            AndroidZhihuMain(navHost = navHost)
+                            AndroidZhihuMain(navHost = navHost, navigationCoordinator = navigationCoordinator)
                             PageTurnFab(dispatcher = pageTurnDispatcher)
                             unsupportedLinkUrl.value?.let { url ->
                                 AppHostlessAlertDialog(
@@ -352,13 +357,25 @@ class MainActivity : ComponentActivity() {
     private var pageTurnLongPressConsumed = false
 
     private fun pageTurnCommand(keyCode: Int): PageTurnCommand? = when (keyCode) {
-        KeyEvent.KEYCODE_PAGE_DOWN -> PageTurnCommand.PageDown
-        KeyEvent.KEYCODE_PAGE_UP -> PageTurnCommand.PageUp
-        KeyEvent.KEYCODE_VOLUME_DOWN if (androidSettingsStore(this).getBoolean(PREF_VOLUME_KEY_PAGE_TURN, false)) ->
+        KeyEvent.KEYCODE_PAGE_DOWN -> {
             PageTurnCommand.PageDown
-        KeyEvent.KEYCODE_VOLUME_UP if (androidSettingsStore(this).getBoolean(PREF_VOLUME_KEY_PAGE_TURN, false)) ->
+        }
+
+        KeyEvent.KEYCODE_PAGE_UP -> {
             PageTurnCommand.PageUp
-        else -> null
+        }
+
+        KeyEvent.KEYCODE_VOLUME_DOWN if (androidSettingsStore(this).getBoolean(PREF_VOLUME_KEY_PAGE_TURN, false)) -> {
+            PageTurnCommand.PageDown
+        }
+
+        KeyEvent.KEYCODE_VOLUME_UP if (androidSettingsStore(this).getBoolean(PREF_VOLUME_KEY_PAGE_TURN, false)) -> {
+            PageTurnCommand.PageUp
+        }
+
+        else -> {
+            null
+        }
     }
 
     // androidx.core 把 ComponentActivity.dispatchKeyEvent 标成库内限定，Lint 把正常的重写和 super 调用也算进去。
@@ -380,19 +397,27 @@ class MainActivity : ComponentActivity() {
                             },
                         )
                     }
+
                     event.repeatCount == 0 -> {
                         pageTurnLongPressConsumed = false
                         true
                     }
-                    else -> true
+
+                    else -> {
+                        true
+                    }
                 }
             }
+
             KeyEvent.ACTION_UP -> {
                 val consumed = pageTurnLongPressConsumed || pageTurnDispatcher.dispatch(command)
                 pageTurnLongPressConsumed = false
                 consumed
             }
-            else -> super.dispatchKeyEvent(event)
+
+            else -> {
+                super.dispatchKeyEvent(event)
+            }
         }
     }
 
@@ -403,13 +428,12 @@ class MainActivity : ComponentActivity() {
                 if (clip != null && clip.itemCount > 0) {
                     val text = clip.getItemAt(0).text
                     if (text != null && text.toString() != AndroidArticleNavigationHandoff.ownClipboardText) {
-                        val regex = Regex("""https?://[-a-zA-Z0-9@:%_+.~#?&/=]*""")
-                        val destination = regex.findAll(text).firstNotNullOfOrNull {
+                        val destination = clipboardUrl.findAll(text).firstNotNullOfOrNull {
                             resolveContent(it.value)
                         }
                         if (destination != null && destination != AndroidArticleNavigationHandoff.clipboardDestination) {
                             AndroidArticleNavigationHandoff.markClipboardDestination(destination)
-                            navigate(destination, popup = true)
+                            navigationCoordinator.navigate(destination, targetHost = navHost, popup = true)
                         }
                     }
                 }
@@ -435,7 +459,7 @@ class MainActivity : ComponentActivity() {
             if (!::navHost.isInitialized) return true
             val hasPayload = incomingIntent.data != null
             val consumed = runCatching {
-                notifications.consumeClick(incomingIntent) { navigate(it, popup = true) }
+                notifications.consumeClick(incomingIntent) { navigationCoordinator.navigate(it, targetHost = navHost, popup = true) }
             }.getOrDefault(false)
             if (hasPayload && !consumed) {
                 userMessages.showShortMessage(HostStrings.notificationExpired)
@@ -451,11 +475,11 @@ class MainActivity : ComponentActivity() {
         val destination = resolveNavigationUrl(data.toString())
         if (destination is WebPage) {
             incomingIntent.data = null
-            navigate(destination)
+            navigationCoordinator.navigate(destination, targetHost = navHost)
         } else if (destination != null) {
             if (newIntent || forceNavigation || destination != AndroidArticleNavigationHandoff.clipboardDestination) {
                 AndroidArticleNavigationHandoff.markClipboardDestination(destination)
-                navigate(destination, popup = true)
+                navigationCoordinator.navigate(destination, targetHost = navHost, popup = true)
             }
         } else {
             unsupportedLinkUrl.value = redactDiagnosticText(data.toString())
@@ -464,27 +488,14 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
-    /** [targetHost] 区分主栈与详情栏；[popup] 清除外部跳转前的非主壳页面。 */
-    fun navigate(
-        route: NavDestination,
-        targetHost: AppNavHost = navHost,
-        popup: Boolean = false,
-    ) {
-        navigationCoordinator.navigate(route, targetHost, popup)
-    }
-
     override fun onDestroy() {
         continuousUsageReminderManager.onDestroy()
         super.onDestroy()
     }
 
-    @Suppress("unused")
     companion object {
         private const val KEY_LAST_LAUNCH_TIMESTAMP = "last_main_launch_timestamp"
-        const val IOS = "5_2.0"
-        const val ANDROID = "4_2.0"
-        const val WEB = "3_2.0"
-        const val ZSE93 = ZHIHU_WEB_ZSE93
+        private val clipboardUrl = Regex("""https?://[-a-zA-Z0-9@:%_+.~#?&/=]*""")
         const val TAG = "MainActivity"
     }
 }

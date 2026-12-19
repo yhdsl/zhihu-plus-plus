@@ -68,8 +68,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.io.encoding.Base64
 
-actual val isRichEditorSupported: Boolean = true
-
 /** 平台只承载隔离的本地文档；编辑、工具栏和快照协议由同一份 Quill 页面实现。 */
 internal abstract class RichEditorBrowser : AutoCloseable {
     abstract suspend fun execute(command: String): String
@@ -149,14 +147,26 @@ private fun HostedRichEditor(state: RichEditorState, placeholder: String, enable
                 runCatching {
                     val event = Json.parseToJsonElement(message).jsonObject
                     when (event["event"]?.jsonPrimitive?.content) {
-                        "ready" -> ready.complete(Unit)
-                        "content" -> if (state.isReady) updateSnapshot(event)
-                        "selection" -> state.updateSelection(event.getValue("index").jsonPrimitive.intOrNull ?: 0, event.getValue("length").jsonPrimitive.intOrNull ?: 0)
-                        "size" -> event["height"]
-                            ?.jsonPrimitive
-                            ?.intOrNull
-                            ?.takeIf { it in 1..1_000_000 }
-                            ?.let { height = maxOf(224.dp, it.dp) }
+                        "ready" -> {
+                            ready.complete(Unit)
+                        }
+
+                        "content" -> {
+                            if (state.isReady) updateSnapshot(event)
+                        }
+
+                        "selection" -> {
+                            state.updateSelection(event.getValue("index").jsonPrimitive.intOrNull ?: 0, event.getValue("length").jsonPrimitive.intOrNull ?: 0)
+                        }
+
+                        "size" -> {
+                            event["height"]
+                                ?.jsonPrimitive
+                                ?.intOrNull
+                                ?.takeIf { it in 1..1_000_000 }
+                                ?.let { height = maxOf(224.dp, it.dp) }
+                        }
+
                         "caret" -> {
                             val top = event["top"]?.jsonPrimitive?.intOrNull
                             val bottom = event["bottom"]?.jsonPrimitive?.intOrNull
@@ -166,6 +176,7 @@ private fun HostedRichEditor(state: RichEditorState, placeholder: String, enable
                                 }
                             }
                         }
+
                         "privateImage" -> {
                             val url = event.getValue("url").jsonPrimitive.content
                             val parsed = Url(url)
@@ -198,7 +209,10 @@ private fun HostedRichEditor(state: RichEditorState, placeholder: String, enable
                                 }
                             }
                         }
-                        "error" -> fail()
+
+                        "error" -> {
+                            fail()
+                        }
                     }
                 }.onFailure { fail() }
             }
@@ -222,20 +236,26 @@ private fun HostedRichEditor(state: RichEditorState, placeholder: String, enable
             state.commands.collect { command ->
                 try {
                     when (command) {
-                        is RichEditorCommand.Load -> browser.execute(
-                            buildJsonObject {
-                                put("action", "load")
-                                put("html", command.html)
-                            }.toString(),
-                        )
-                        is RichEditorCommand.Image -> browser.execute(
-                            buildJsonObject {
-                                put("action", "image")
-                                put("url", command.url)
-                                put("width", command.width)
-                                put("height", command.height)
-                            }.toString(),
-                        )
+                        is RichEditorCommand.Load -> {
+                            browser.execute(
+                                buildJsonObject {
+                                    put("action", "load")
+                                    put("html", command.html)
+                                }.toString(),
+                            )
+                        }
+
+                        is RichEditorCommand.Image -> {
+                            browser.execute(
+                                buildJsonObject {
+                                    put("action", "image")
+                                    put("url", command.url)
+                                    put("width", command.width)
+                                    put("height", command.height)
+                                }.toString(),
+                            )
+                        }
+
                         is RichEditorCommand.Snapshot -> {
                             val snapshot = Json.parseToJsonElement(browser.execute("{\"action\":\"snapshot\"}")).jsonObject
                             updateSnapshot(snapshot)

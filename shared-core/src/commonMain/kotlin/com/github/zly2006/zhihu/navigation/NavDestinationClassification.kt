@@ -27,6 +27,7 @@ fun NavDestination?.isListPaneDestination(): Boolean = when (this) {
     MainTabs, is Search, is HistoryRoute, is Collections, is CollectionContent, is Question, is Person, is Topic,
     Notification, is Notification.Entry, Notification.Invitations, Account.RecommendSettings.BlockedFeedHistory,
     -> true
+
     else -> false
 }
 
@@ -54,9 +55,11 @@ fun NavDestination.isSecondaryDetailDestination(): Boolean = when (this) {
     is Account.SystemAndUpdateSettings,
     Account.SettingsSearch,
     Account.OpenSourceLicenses,
+    Account.CommunityCredits,
     Account.AccountTools,
     is Notification.NotificationSettings,
     is Notification.Message,
     -> true
+
     else -> false
 }

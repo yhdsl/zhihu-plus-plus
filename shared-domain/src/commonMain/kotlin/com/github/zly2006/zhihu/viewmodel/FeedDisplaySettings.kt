@@ -21,7 +21,7 @@ import com.github.zly2006.zhihu.data.FeedDisplayItem
 import com.github.zly2006.zhihu.data.QualityFilterSettings
 import com.github.zly2006.zhihu.data.findQualityFilterReason
 import com.github.zly2006.zhihu.i18n.DomainStrings
-import com.github.zly2006.zhihu.platform.SettingsStore
+import com.github.zly2006.zhihu.platform.SettingsReader
 import com.github.zly2006.zhihu.platform.isJvm
 import com.github.zly2006.zhihu.platform.isNative
 
@@ -30,10 +30,12 @@ data class FeedDisplaySettings(
     val qualityFilter: QualityFilterSettings = QualityFilterSettings(),
     val reverseBlock: Boolean = false,
 ) {
-    constructor(settings: SettingsStore) : this(
-        qualityFilterMode = QualityFilterMode.entries.firstOrNull {
-            it.name == settings.getString(QUALITY_FILTER_MODE_PREFERENCE_KEY, if (isJvm || isNative) QualityFilterMode.OFF.name else QualityFilterMode.RULES.name)
-        } ?: QualityFilterMode.RULES,
+    constructor(settings: SettingsReader) : this(
+        qualityFilterMode = settings
+            .getString(
+                QUALITY_FILTER_MODE_PREFERENCE_KEY,
+                if (isJvm || isNative) QualityFilterMode.OFF.name else QualityFilterMode.RULES.name,
+            ).let { name -> QualityFilterMode.entries.firstOrNull { it.name == name } ?: QualityFilterMode.RULES },
         qualityFilter = QualityFilterSettings(
             answerVoteupCount = settings.getInt(ANSWER_VOTEUP_THRESHOLD_PREFERENCE_KEY, 10).coerceAtLeast(0),
             articleVoteupCount = settings.getInt(ARTICLE_VOTEUP_THRESHOLD_PREFERENCE_KEY, 20).coerceAtLeast(0),
@@ -53,7 +55,7 @@ data class FeedDisplaySettings(
             isFiltered = if (item.isQualityFiltered) reason != null else item.isFiltered || reason != null,
             isQualityFiltered = reason != null,
             qualityFilterReason = reason,
-            /** 旧版本把规则写进 content；不能再将这段说明当作用户正文。 */
+            // 旧版本把规则写进 content；不能再将这段说明当作用户正文。
             content = item.content.takeUnless { item.isQualityFiltered && item.qualityFilterReason == null },
         )
     }

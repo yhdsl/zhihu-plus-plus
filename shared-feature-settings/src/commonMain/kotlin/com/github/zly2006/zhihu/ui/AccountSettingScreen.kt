@@ -22,7 +22,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -31,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowOutward
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +47,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import com.github.zly2006.zhihu.account.ZhihuAccountClient
 import com.github.zly2006.zhihu.i18n.ReaderStrings
@@ -62,6 +63,7 @@ import com.github.zly2006.zhihu.navigation.requestLoginNavigation
 import com.github.zly2006.zhihu.platform.platformBottomBarItemLimit
 import com.github.zly2006.zhihu.reading.isReadingPlayerSupported
 import com.github.zly2006.zhihu.runtime.account.rememberZhihuAccountStore
+import com.github.zly2006.zhihu.runtime.platform.rememberAppVersionInfo
 import com.github.zly2006.zhihu.runtime.platform.rememberSettingsStore
 import com.github.zly2006.zhihu.runtime.platform.rememberUserMessageSink
 import com.github.zly2006.zhihu.ui.components.AppBottomSheet
@@ -75,17 +77,18 @@ import com.github.zly2006.zhihu.ui.components.appGroupedPageBackground
 import com.github.zly2006.zhihu.ui.components.pageTurnViewportWithGuide
 import com.github.zly2006.zhihu.ui.components.rememberAppBottomSheetState
 import com.github.zly2006.zhihu.ui.components.rememberPageTurnTarget
+import com.github.zly2006.zhihu.ui.components.settingSkinIsMiuix
 import com.github.zly2006.zhihu.ui.platform.rememberPlainTextClipboard
 import com.github.zly2006.zhihu.ui.state.rememberAccountUiState
 import com.github.zly2006.zhihu.ui.subscreens.BOTTOM_BAR_ITEMS_PREFERENCE_KEY
 import com.github.zly2006.zhihu.ui.subscreens.PREF_FONT_SIZE
 import com.github.zly2006.zhihu.ui.subscreens.PREF_LINE_HEIGHT
-import com.github.zly2006.zhihu.ui.subscreens.SystemUpdateState
 import com.github.zly2006.zhihu.ui.subscreens.defaultBottomBarSelectionKeys
 import com.github.zly2006.zhihu.ui.subscreens.normalizeBottomBarSelection
-import com.github.zly2006.zhihu.ui.subscreens.rememberSystemUpdateState
 import com.github.zly2006.zhihu.ui.subscreens.shouldShowAccountHistoryShortcut
+import com.github.zly2006.zhihu.updater.SystemUpdateState
 import com.github.zly2006.zhihu.updater.UpdateStep
+import com.github.zly2006.zhihu.updater.rememberSystemUpdateState
 import com.github.zly2006.zhihu.util.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -156,20 +159,22 @@ fun AccountSettingSheet(
     var navigationJob by remember { mutableStateOf<Job?>(null) }
 
     fun dismissOnce(afterDismiss: (() -> Unit)? = null) {
-        if (dismissed || sheetState.isVisible) return
+        if (dismissed) return
         dismissed = true
         onDismiss()
         afterDismiss?.invoke()
     }
 
+    val miuix = settingSkinIsMiuix()
     AppBottomSheet(
         onDismissRequest = { dismissOnce() },
         modifier = Modifier.testTag(ACCOUNT_SETTINGS_SHEET_TAG),
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        containerColor = if (miuix) appGroupedPageBackground() else MaterialTheme.colorScheme.surfaceContainer,
     ) {
         AccountSettingContent(
             innerPadding = PaddingValues(AppDimens.ElevationNone),
+            inheritPanelSurface = miuix,
             unreadCount = unreadCount,
             showUnreadBadge = showUnreadBadge,
             onLeave = { action ->
@@ -193,6 +198,7 @@ private fun AccountSettingContent(
     showUnreadBadge: Boolean,
     refreshAccountProfileOnEnter: Boolean = true,
     isActive: Boolean = true,
+    inheritPanelSurface: Boolean = false,
     onLeave: (action: () -> Unit) -> Unit,
 ) {
     val navigator by rememberUpdatedState(LocalNavigator.current)
@@ -210,7 +216,7 @@ private fun AccountSettingContent(
     val updateState by systemUpdateState.collectAsState()
     val versionInfo = rememberAppVersionInfo()
     val readingPlayerSupported = isReadingPlayerSupported
-    val launchQrScanner = if (isAccountQrScanSupported) rememberAccountQrScanAction() else null
+    val launchQrScanner = rememberAccountQrScanAction()
 
     val bottomBarItemKeys by rememberObservedSetting(settings, BOTTOM_BAR_ITEMS_PREFERENCE_KEY) {
         getStringSet(BOTTOM_BAR_ITEMS_PREFERENCE_KEY, defaultBottomBarSelectionKeys(platformBottomBarItemLimit))
@@ -270,25 +276,29 @@ private fun AccountSettingContent(
                 val versionType = if (state.isNightly) ReaderStrings.nightlyRelease else ReaderStrings.stableRelease
                 userMessages.showShortMessage(ReaderStrings.newReleaseAvailable(versionType, state.version))
             }
-            is SystemUpdateState.Error -> if (state.step == UpdateStep.Check) {
-                userMessages.showLongMessage(ReaderStrings.updateCheckFailed(state.message))
+
+            is SystemUpdateState.Error -> {
+                if (state.step == UpdateStep.Check) {
+                    userMessages.showLongMessage(ReaderStrings.updateCheckFailed(state.message))
+                }
             }
+
             else -> {}
         }
     }
 
     AppScaffold(
         modifier = Modifier.fillMaxSize(),
-        containerColor = appGroupedPageBackground(),
+        containerColor = if (inheritPanelSurface) Color.Transparent else appGroupedPageBackground(),
     ) { padding ->
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(innerPadding)
+                .fillMaxSize()
                 .testTag(ACCOUNT_SETTINGS_SCROLL_TAG)
                 .pageTurnViewportWithGuide(pageTurnTarget, PaddingValues())
                 .verticalScroll(scrollState)
-                .padding(padding),
+                .padding(padding)
+                .padding(innerPadding),
         ) {
             SettingsContent {
                 AccountSettingHeader()
@@ -377,6 +387,7 @@ private fun AccountSettingContent(
                         userMessages.showShortMessage(ReaderStrings.versionCopied)
                     },
                     openWebUrl = { navigateAway(WebPage(it)) },
+                    onOpenCommunityCredits = { navigateAway(Account.CommunityCredits) },
                     onOpenLicenses = { navigateAway(Account.OpenSourceLicenses) },
                     onOpenWebDav = { navigateAway(Account.WebDavSync) },
                 )
@@ -410,7 +421,7 @@ private fun AccountSettingContent(
                             throw e
                         } catch (e: Exception) {
                             if (accountStore.accountsState.value === accountsBefore) {
-                                /** 保存失败会重建可用客户端；账号快照未变时，确认和错误归还给恢复的客户端。 */
+                                // 保存失败会重建可用客户端；账号快照未变时，确认和错误归还给恢复的客户端。
                                 logoutTarget = accountStore.client
                                 logoutError = e.message.orEmpty()
                             } else {
@@ -436,6 +447,7 @@ private fun AccountSettingAboutSection(
     versionInfo: String,
     onCopyVersion: () -> Unit,
     openWebUrl: (String) -> Unit,
+    onOpenCommunityCredits: () -> Unit,
     onOpenLicenses: () -> Unit,
     onOpenWebDav: () -> Unit,
 ) {
@@ -476,7 +488,6 @@ private fun AccountSettingAboutSection(
                 )
             },
         )
-
         SettingItem(
             title = { Text(ReaderStrings.projectLicense) },
             description = { Text("AGPL-3.0-only") },
@@ -505,6 +516,13 @@ private fun AccountSettingAboutSection(
             icon = { AppIcon(Icons.Default.Cloud, null) },
             modifier = Modifier.testTag("accountSettings.webdav"),
             onClick = onOpenWebDav,
+        )
+        SettingItem(
+            title = { Text(ReaderStrings.communityCredits) },
+            description = { Text(ReaderStrings.communityCreditsDescription) },
+            icon = { AppIcon(Icons.Default.Groups, null) },
+            modifier = Modifier.testTag("accountSettings.communityCredits"),
+            onClick = onOpenCommunityCredits,
         )
     }
 }

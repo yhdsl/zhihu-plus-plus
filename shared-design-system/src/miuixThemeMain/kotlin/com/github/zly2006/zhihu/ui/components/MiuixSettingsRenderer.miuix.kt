@@ -20,6 +20,7 @@ package com.github.zly2006.zhihu.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -40,10 +41,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.DpOffset
 import com.github.zly2006.zhihu.theme.LocalAppSkinTokens
@@ -54,6 +57,7 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.SwitchDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 
@@ -64,7 +68,12 @@ internal actual fun MiuixSettingSwitch(
     modifier: Modifier,
     enabled: Boolean,
 ) {
-    Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = modifier, enabled = enabled)
+    val colors = if (enabled && !LocalAppTheme.current.isDarkTheme) {
+        SwitchDefaults.switchColors(uncheckedTrackColor = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+    } else {
+        SwitchDefaults.switchColors()
+    }
+    Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = modifier, enabled = enabled, colors = colors)
 }
 
 internal actual object MiuixSettingsRenderer {
@@ -140,10 +149,14 @@ internal actual object MiuixSettingsRenderer {
                 endAction != null -> {
                     { endAction() }
                 }
+
                 onClick != null -> {
                     { settingChevron(enabled) }
                 }
-                else -> null
+
+                else -> {
+                    null
+                }
             },
             bottomAction = bottomAction?.let { action ->
                 { Box(Modifier.fillMaxWidth()) { action() } }
@@ -193,8 +206,17 @@ internal actual object MiuixSettingsRenderer {
         val entries = remember(options, summaries) {
             options.mapIndexed { index, label -> AppSelectionOption(label, summary = summaries?.getOrNull(index)) }
         }
-        Box {
-            MiuixPrimitives.selectionDropdown(
+        val current = options.getOrNull(selectedIndex).orEmpty()
+        val measurer = rememberTextMeasurer()
+        val style = LocalAppSkinTokens.current.body2
+        BoxWithConstraints {
+            val label = measurer.measure(current, style, softWrap = false)
+            val labelWidth = with(LocalDensity.current) { label.size.width.toDp() }
+            val leading = if (icon == null) AppDimens.ElevationNone else AppDimens.SettingRowIconSize + AppDimens.SettingRowIconSpacing
+            val available = maxWidth - AppDimens.SettingRowHorizontalPadding * 2 - leading
+            // 长选项移到说明下方，避免标题与说明被压成一条窄列。
+            val stacked = labelWidth + AppDimens.Space8 + AppDimens.IconSizeCompact > available / 2
+            MiuixMenus.selectionDropdown(
                 options = entries,
                 selectedIndex = selectedIndex,
                 enabled = canSelect,
@@ -205,13 +227,17 @@ internal actual object MiuixSettingsRenderer {
                 modifier = Modifier,
                 offset = DpOffset.Zero,
             ) { valueAnchor ->
+                val value: @Composable () -> Unit = {
+                    selectValue(current, canSelect, fieldModifier.then(valueAnchor))
+                }
                 SettingItem(
                     modifier = modifier.semantics { role = Role.DropdownList },
                     title = title,
                     description = description,
                     icon = icon,
                     onClick = if (canSelect) ({ onExpandedChange(true) }) else null,
-                    endAction = { selectValue(options.getOrNull(selectedIndex).orEmpty(), canSelect, fieldModifier.then(valueAnchor)) },
+                    endAction = { if (!stacked) value() },
+                    bottomAction = if (stacked) value else null,
                     enabled = canSelect,
                     settingKey = settingKey,
                     highlightedKey = highlightedKey,

@@ -17,11 +17,6 @@
 
 package com.github.zly2006.zhihu.ui.subscreens
 
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
@@ -49,10 +44,8 @@ import com.github.zly2006.zhihu.i18n.WidgetsStrings
 import com.github.zly2006.zhihu.navigation.LocalNavigator
 import com.github.zly2006.zhihu.runtime.account.rememberZhihuAccountStore
 import com.github.zly2006.zhihu.runtime.platform.rememberUserMessageSink
-import com.github.zly2006.zhihu.ui.LocalReadingPlayerOverlayPadding
 import com.github.zly2006.zhihu.ui.components.AppIcon
 import com.github.zly2006.zhihu.ui.components.AppIconButton
-import com.github.zly2006.zhihu.ui.components.AppPullToRefreshBox
 import com.github.zly2006.zhihu.ui.components.AppSettingsPage
 import com.github.zly2006.zhihu.ui.components.platformPrefersRefreshButton
 import io.ktor.client.request.setBody
@@ -146,7 +139,7 @@ fun IdentityManagementScreen() {
         }
         currentCoroutineContext().ensureActive()
         if (accountStore.client === owner) {
-            /** 列表加载可以与本地账号操作并行，不能用请求前的快照覆盖操作状态。 */
+            // 列表加载可以与本地账号操作并行，不能用请求前的快照覆盖操作状态。
             state = state.copy(accounts = accounts, currentAccountId = session.profile?.id.orEmpty(), loading = false)
         }
     }
@@ -162,45 +155,35 @@ fun IdentityManagementScreen() {
         }
     }
     val scrollState = rememberScrollState()
-    AppPullToRefreshBox(
-        isRefreshing = state.loading && state.accounts.isNotEmpty(),
-        refreshEnabled = canRefresh,
-        onRefresh = refreshRemote,
-        showRefreshButton = false,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding() + LocalReadingPlayerOverlayPadding.current),
+    AppSettingsPage(
+        title = SettingsStrings.identityManagement,
+        onBack = navigator.onNavigateBack,
+        backTag = "identity_management_back_button",
+        modifier = Modifier.testTag(IDENTITY_MANAGEMENT_SCREEN_TAG),
         scrollState = scrollState,
-    ) {
-        AppSettingsPage(
-            title = SettingsStrings.identityManagement,
-            onBack = navigator.onNavigateBack,
-            backTag = "identity_management_back_button",
-            modifier = Modifier.testTag(IDENTITY_MANAGEMENT_SCREEN_TAG),
-            scrollState = scrollState,
-            actions = {
-                if (platformPrefersRefreshButton()) {
-                    AppIconButton(onClick = refreshRemote, enabled = canRefresh, modifier = Modifier.testTag("identityManagement.refresh")) {
-                        AppIcon(Icons.Default.Refresh, contentDescription = WidgetsStrings.refresh)
-                    }
+        actions = {
+            if (platformPrefersRefreshButton()) {
+                AppIconButton(onClick = refreshRemote, enabled = canRefresh, modifier = Modifier.testTag("identityManagement.refresh")) {
+                    AppIcon(Icons.Default.Refresh, contentDescription = WidgetsStrings.refresh)
                 }
+            }
+        },
+        pageTurnEnabled = !showCreateDialog && switchTarget == null && switchLoginAccount == null && removeLoginAccount == null,
+    ) {
+        IdentityManagementContent(
+            state = state,
+            savedAccounts = savedAccounts,
+            browserPlatform = accountStore.isBrowserPlatform,
+            sessionChangeBlocked = sessionChangeBlocked,
+            onRetry = refreshRemote,
+            onSwitchTargetChange = { switchTarget = it },
+            onRemoveLoginAccountChange = { removeLoginAccount = it },
+            onSwitchLoginAccountChange = { switchLoginAccount = it },
+            onCreate = {
+                acceptedCreateRules = false
+                showCreateDialog = true
             },
-            pageTurnEnabled = !showCreateDialog && switchTarget == null && switchLoginAccount == null && removeLoginAccount == null,
-        ) {
-            IdentityManagementContent(
-                state = state,
-                savedAccounts = savedAccounts,
-                browserPlatform = accountStore.isBrowserPlatform,
-                sessionChangeBlocked = sessionChangeBlocked,
-                onRetry = refreshRemote,
-                onSwitchTargetChange = { switchTarget = it },
-                onRemoveLoginAccountChange = { removeLoginAccount = it },
-                onSwitchLoginAccountChange = { switchLoginAccount = it },
-                onCreate = {
-                    acceptedCreateRules = false
-                    showCreateDialog = true
-                },
-            )
-        }
+        )
     }
 
     switchTarget?.let { account ->

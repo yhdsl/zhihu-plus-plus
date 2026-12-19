@@ -39,7 +39,6 @@ import com.github.zly2006.zhihu.account.rememberAccountQrConfirmationOpener
 import com.github.zly2006.zhihu.navigation.MainTabs
 import com.github.zly2006.zhihu.notification.AppleSystemNotificationHost
 import com.github.zly2006.zhihu.notification.installAppleSystemNotificationDelegate
-import com.github.zly2006.zhihu.platform.LocalIosImageViewerSystemBars
 import com.github.zly2006.zhihu.platform.applySavedAppLanguage
 import com.github.zly2006.zhihu.reading.ReadingPlayerHost
 import com.github.zly2006.zhihu.runtime.account.LocalZhihuAccountStore
@@ -55,8 +54,9 @@ import com.github.zly2006.zhihu.ui.components.PageTurnDispatcher
 import com.github.zly2006.zhihu.ui.components.PageTurnFab
 import com.github.zly2006.zhihu.ui.components.WindowUserMessageHost
 import com.github.zly2006.zhihu.ui.navigation.rememberAppNavHost
+import com.github.zly2006.zhihu.ui.platform.LocalIosImageViewerSystemBars
 import com.github.zly2006.zhihu.ui.platform.isSoftwareKeyboardVisible
-import com.github.zly2006.zhihu.ui.subscreens.SystemUpdateAutoCheck
+import com.github.zly2006.zhihu.updater.SystemUpdateAutoCheck
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.UIKit.UIStatusBarStyle
 import platform.UIKit.UIViewAutoresizingFlexibleHeight
@@ -182,13 +182,12 @@ private fun IosZhihuMain() {
             openVideo = openVideo,
         )
     }
-    PlatformIncomingLinksHost { coordinator.navigate(it) }
-    AppleSystemNotificationHost(accountStore, { coordinator.navigate(it) }) {
+    PlatformIncomingLinksHost { coordinator.navigate(it, targetHost = navHost) }
+    AppleSystemNotificationHost(accountStore, { coordinator.navigate(it, targetHost = navHost) }) {
         ZhihuMain(
             navHost = navHost,
             tabsState = tabsState,
-            navigate = { coordinator.navigate(it) },
-            navigateContent = { destination, targetHost -> coordinator.navigate(destination, targetHost) },
+            navigationCoordinator = coordinator,
             enableLandscapeListDetail = true,
         )
     }

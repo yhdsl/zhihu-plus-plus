@@ -24,6 +24,7 @@ import io.ktor.http.URLProtocol
 import io.ktor.http.Url
 import io.ktor.http.takeFrom
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -37,6 +38,14 @@ private data class FailureBody(
 )
 
 const val ZHIHU_LOGIN_REQUIRED_MESSAGE = "请您登录后查看更多专业优质内容"
+
+/** 普通 403 只展示短消息，专属提示和诊断记录不使用此文案。 */
+fun HttpFailureRecord.forbiddenDisplayMessage(): String? {
+    if (status != 403 || kind != HttpFailureKind.FORBIDDEN) return null
+    val message = errorMessage?.trim()?.takeIf { it.isNotEmpty() && it.length <= 1024 } ?: return null
+    if (message.startsWith("{") || message.startsWith("[") || message.startsWith("<")) return null
+    return redactDiagnosticText(message).filterNot { it.isISOControl() || it.category == CharCategory.FORMAT }.trim().ifEmpty { null }
+}
 
 /** 诊断仅接受知乎非空子域，不接受裸域名或相似后缀。 */
 fun isZhihuRequestHost(host: String): Boolean = host.length > ".zhihu.com".length && host.endsWith(".zhihu.com", ignoreCase = true)
@@ -60,12 +69,17 @@ fun resolveVerificationUrl(requestUrl: Url, location: String?): String? {
         ?.toString()
 }
 
-fun classifyHttpFailure(record: HttpFailureRecord, location: String?, body: String?): HttpFailureRecord {
+fun classifyHttpFailure(
+    record: HttpFailureRecord,
+    location: String?,
+    body: String?,
+    parsedBody: JsonElement? = null,
+): HttpFailureRecord {
     val url = runCatching { Url(record.url) }.getOrNull() ?: return record
     if ((url.protocol != URLProtocol.HTTP && url.protocol != URLProtocol.HTTPS) || !isZhihuRequestHost(url.host)) return record
     val error = body?.let {
         runCatching {
-            val root = ZhihuJson.json.parseToJsonElement(it) as? JsonObject
+            val root = (parsedBody ?: ZhihuJson.json.parseToJsonElement(it)) as? JsonObject
             val value = root?.get("error")
             when (value) {
                 is JsonObject -> runCatching { ZhihuJson.decodeJson(FailureBody.serializer(), value) }.getOrNull()
@@ -87,16 +101,19 @@ fun classifyHttpFailure(record: HttpFailureRecord, location: String?, body: Stri
     } == true
     val kind = when {
         code == 100 && message in setOf("ERR_TICKET_NOT_EXIST", "ERR_LOGIN_TICKET_EXPIRED") -> HttpFailureKind.SESSION_EXPIRED
+
         error?.needLogin == true ||
-            code == 40353 ||
             name == "need_login" ||
             message == "need_login" ||
             message?.contains(ZHIHU_LOGIN_REQUIRED_MESSAGE) == true ||
             redirectedLogin ||
             (url.isZhihuLoginRiskControl() && url.parameters["need_login"] == "true") ||
             htmlRequiresLogin -> HttpFailureKind.LOGIN_REQUIRED
+
         verificationUrl != null || url.isZhihuLoginRiskControl() -> HttpFailureKind.HUMAN_VERIFICATION
-        name == "unhuman" || message == "unhuman" || code == 40352 -> HttpFailureKind.HUMAN_VERIFICATION
+
+        record.status != 403 && (name == "unhuman" || message == "unhuman") -> HttpFailureKind.HUMAN_VERIFICATION
+
         else -> HttpFailureKind.FORBIDDEN
     }
     return record.copy(

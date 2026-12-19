@@ -17,11 +17,19 @@
 
 package com.github.zly2006.zhihu.ui.navigation
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.currentCompositionLocalContext
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
@@ -32,17 +40,61 @@ import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import com.github.zly2006.zhihu.navigation.Article
 import com.github.zly2006.zhihu.navigation.NavDestination
 import com.github.zly2006.zhihu.navigation.Search
+import com.github.zly2006.zhihu.ui.components.appNavTransition
 import top.yukonga.miuix.kmp.nav.core.LocalNavTransitionScope
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
 import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
 import top.yukonga.miuix.kmp.nav.transition.NavTransition
 import top.yukonga.miuix.kmp.nav.transition.NavTransitionScope
-import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 import kotlin.reflect.KClass
 
 /** 当前正在组合的访问实例；退场条目仍保留自身身份，不能用实时栈顶反推。 */
 val LocalAppNavEntry = staticCompositionLocalOf<AppNavEntry?> { null }
+
+/** 两栏共用展示顺序。被新页面遮住的条目保留面板，但不参与交互。 */
+class NavEntryOverlayStack {
+    internal val layers = mutableStateListOf<NavEntryOverlayHost.OverlayLayer>()
+
+    fun topEntryId(primary: String?, secondary: String?): String? =
+        layers.lastOrNull { it.entryId == primary || it.entryId == secondary }?.entryId
+}
+
+val LocalNavEntryOverlayStack = staticCompositionLocalOf<NavEntryOverlayStack?> { null }
+
+/** 面板随条目绘制，保留打开面板时的账号、播放器和导航上下文。 */
+class NavEntryOverlayHost internal constructor(
+    private val entryId: String,
+) {
+    internal val layers = mutableStateListOf<OverlayLayer>()
+
+    internal class OverlayLayer(
+        val entryId: String,
+        val key: Any,
+        content: @Composable () -> Unit,
+    ) {
+        var content by mutableStateOf(content)
+    }
+
+    @Composable
+    fun Overlay(key: Any, content: @Composable () -> Unit) {
+        val stack = LocalNavEntryOverlayStack.current
+        val context = currentCompositionLocalContext
+        val body: @Composable () -> Unit = { CompositionLocalProvider(context, content) }
+        val layer = remember(this, key) { OverlayLayer(entryId, key, body) }
+        layer.content = body
+        DisposableEffect(stack, layer) {
+            layers.add(layer)
+            stack?.layers?.add(layer)
+            onDispose {
+                stack?.layers?.remove(layer)
+                layers.remove(layer)
+            }
+        }
+    }
+}
+
+val LocalNavEntryOverlayHost = staticCompositionLocalOf<NavEntryOverlayHost?> { null }
 
 class AppNavEntryBuilder {
     @PublishedApi
@@ -84,7 +136,7 @@ fun AppNavDisplay(
     navHost: AppNavHost,
     modifier: Modifier = Modifier,
     onBack: () -> Unit = navHost::onBack,
-    transition: NavTransition = NavTransitions.MiuixDefault,
+    transition: NavTransition = appNavTransition(),
     effects: NavDisplayEffects = NavDisplayEffects(),
     entryWrapper: @Composable (AppNavEntry, @Composable () -> Unit) -> Unit = { _, content -> content() },
     entryTransition: ((AppNavEntry, NavTransition) -> NavTransition)? = null,
@@ -116,18 +168,31 @@ fun AppNavDisplay(
                 onDispose { scopedEntries.remove(scope) }
             }
         }
+        val overlayHost = remember(entry.id) { NavEntryOverlayHost(entry.id) }
+
         /** 固定 Provider 调用点，窄宽切换不搬动内容；其他条目保留库的 owner（可为空）。 */
         val entryLocals = if (entry.id == activeEntryId) {
             arrayOf(
                 LocalAppNavEntry provides entry,
+                LocalNavEntryOverlayHost provides overlayHost,
                 LocalLifecycleOwner provides paneLifecycleOwner,
                 LocalNavigationEventDispatcherOwner provides paneDispatcherOwner,
             )
         } else {
-            arrayOf(LocalAppNavEntry provides entry)
+            arrayOf(
+                LocalAppNavEntry provides entry,
+                LocalNavEntryOverlayHost provides overlayHost,
+            )
         }
         CompositionLocalProvider(*entryLocals) {
-            definitions.Content(entry, entryWrapper)
+            Box(Modifier.fillMaxSize()) {
+                definitions.Content(entry, entryWrapper)
+                overlayHost.layers.forEach { layer ->
+                    key(layer.key) {
+                        layer.content()
+                    }
+                }
+            }
         }
     }
 

@@ -27,6 +27,7 @@ import com.github.zly2006.zhihu.navigation.NavDestination
 import com.github.zly2006.zhihu.navigation.Person
 import com.github.zly2006.zhihu.navigation.Pin
 import com.github.zly2006.zhihu.navigation.Question
+import com.github.zly2006.zhihu.navigation.withReadingQueueSource
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.call.body
@@ -167,6 +168,31 @@ val FeedDisplayItem.navDestination: NavDestination?
 internal val Feed.navDestination: NavDestination?
     get() = target?.toNavDestination { plainSearchText(it) }
 
+/** 只把同一条内容已有的正文交给点击产生的路由，不在列表测量或构造朗读队列时准备预览。 */
+fun FeedDisplayItem.prepareNavigation(readingQueueSourceId: String?): NavDestination? {
+    val route = navDestination?.withReadingQueueSource(readingQueueSourceId)
+    if (route !is Article || isFiltered) return route
+    val html = when (val source = raw) {
+        is DataHolder.Answer -> {
+            source.content.takeIf { route.type == ArticleType.Answer && source.id == route.id }
+        }
+
+        is DataHolder.Article -> {
+            source.content.takeIf { route.type == ArticleType.Article && source.id == route.id }
+        }
+
+        else -> {
+            when (val target = feed?.target) {
+                is Feed.AnswerTarget -> target.content.takeIf { route.type == ArticleType.Answer && target.id == route.id }
+                is Feed.ArticleTarget -> target.content.takeIf { route.type == ArticleType.Article && target.id == route.id }
+                else -> null
+            }
+        }
+    }
+    route.previewHtml = html?.takeIf(String::isNotBlank)
+    return route
+}
+
 /** 保存导航到历史或可恢复 UI 状态时才编码；运行时卡片直接持有导航值。 */
 fun NavDestination.encodeStoredNavDestination(): String = feedNavigationJson.encodeToString<NavDestination>(this)
 
@@ -178,36 +204,46 @@ val Feed.Target.navDestination: NavDestination?
     get() = toNavDestination { it }
 
 private inline fun Feed.Target.toNavDestination(plainText: (String) -> String): NavDestination? = when (this) {
-    is Feed.AnswerTarget -> Article(
-        title = plainText(question.title),
-        type = ArticleType.Answer,
-        id = id,
-        authorName = author?.name?.let(plainText) ?: "loading...",
-        authorBio = author?.headline ?: "",
-        avatarSrc = author?.avatarUrl,
-        excerpt = excerpt?.let(plainText),
-        authorId = author?.id.orEmpty(),
-        authorUrlToken = author?.urlToken.orEmpty(),
-        questionId = question.id,
-    )
+    is Feed.AnswerTarget -> {
+        Article(
+            title = plainText(question.title),
+            type = ArticleType.Answer,
+            id = id,
+            authorName = author?.name?.let(plainText) ?: "loading...",
+            authorBio = author?.headline ?: "",
+            avatarSrc = author?.avatarUrl,
+            excerpt = excerpt?.let(plainText),
+            authorId = author?.id.orEmpty(),
+            authorUrlToken = author?.urlToken.orEmpty(),
+            questionId = question.id,
+        )
+    }
 
-    is Feed.ArticleTarget -> Article(
-        title = plainText(title),
-        type = ArticleType.Article,
-        id = id,
-        authorName = plainText(author.name),
-        authorBio = author.headline,
-        avatarSrc = author.avatarUrl,
-        excerpt = plainText(excerpt),
-        authorId = author.id,
-        authorUrlToken = author.urlToken.orEmpty(),
-    )
+    is Feed.ArticleTarget -> {
+        Article(
+            title = plainText(title),
+            type = ArticleType.Article,
+            id = id,
+            authorName = plainText(author.name),
+            authorBio = author.headline,
+            avatarSrc = author.avatarUrl,
+            excerpt = plainText(excerpt),
+            authorId = author.id,
+            authorUrlToken = author.urlToken.orEmpty(),
+        )
+    }
 
-    is Feed.PinTarget -> Pin(id = id, authorName = plainText(author.name))
+    is Feed.PinTarget -> {
+        Pin(id = id, authorName = plainText(author.name))
+    }
 
-    is Feed.QuestionTarget -> Question(questionId = id, title = plainText(title))
+    is Feed.QuestionTarget -> {
+        Question(questionId = id, title = plainText(title))
+    }
 
-    is Feed.VideoTarget -> null
+    is Feed.VideoTarget -> {
+        null
+    }
 }
 
 suspend fun fetchHighestQualityZhihuVideoUrl(
@@ -271,28 +307,45 @@ object ZhihuJson {
         encodeDefaults = true
     }
 
-    @Suppress("FunctionName")
-    fun snakeCaseToCamelCase(snakeCase: String): String = snakeCase
-        .split("_")
-        .joinToString("") { it.replaceFirstChar { char -> char.uppercase() } }
-        .replaceFirstChar { it.lowercase() }
+    fun snakeCaseToCamelCase(snakeCase: String): String {
+        if (snakeCase.isEmpty() || (snakeCase[0] in 'a'..'z' && '_' !in snakeCase)) return snakeCase
+        return buildString(snakeCase.length) {
+            var capitalize = true
+            for (char in snakeCase) {
+                if (char == '_') {
+                    capitalize = true
+                } else {
+                    if (capitalize) append(char.uppercase()) else append(char)
+                    capitalize = false
+                }
+            }
+        }.replaceFirstChar { it.lowercase() }
+    }
 
     fun snakeCaseToCamelCase(json: JsonElement): JsonElement = when (json) {
-        is JsonObject -> buildJsonObject {
-            for ((key, value) in json) {
-                // cookie/cookies 的子键是服务端签发的动态凭据名，不是模型字段，必须逐字保留。
-                put(
-                    snakeCaseToCamelCase(key),
-                    if (key == "cookie" || key == "cookies") value else snakeCaseToCamelCase(value),
-                )
+        is JsonObject -> {
+            buildJsonObject {
+                for ((key, value) in json) {
+                    // cookie/cookies 的子键是服务端签发的动态凭据名，不是模型字段，必须逐字保留。
+                    put(
+                        snakeCaseToCamelCase(key),
+                        if (key == "cookie" || key == "cookies") value else snakeCaseToCamelCase(value),
+                    )
+                }
             }
         }
-        is JsonArray -> buildJsonArray {
-            for (item in json) {
-                add(snakeCaseToCamelCase(item))
+
+        is JsonArray -> {
+            buildJsonArray {
+                for (item in json) {
+                    add(snakeCaseToCamelCase(item))
+                }
             }
         }
-        else -> json
+
+        else -> {
+            json
+        }
     }
 
     inline fun <reified T> decodeJson(json: JsonElement): T =

@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +46,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import com.github.zly2006.zhihu.account.CommentSender
 import com.github.zly2006.zhihu.account.ZhihuAccountStore
@@ -56,7 +56,12 @@ import com.github.zly2006.zhihu.ui.components.AppDimens
 import com.github.zly2006.zhihu.ui.components.AppDropdownMenu
 import com.github.zly2006.zhihu.ui.components.AppDropdownMenuItem
 import com.github.zly2006.zhihu.ui.components.AppIcon
+import com.github.zly2006.zhihu.ui.components.appPageActionColor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 @Composable
 internal fun CommentSenderMenu(store: ZhihuAccountStore, selected: CommentSender?, enabled: Boolean, onSelect: (CommentSender?) -> Unit) {
@@ -78,14 +83,21 @@ internal fun CommentSenderMenu(store: ZhihuAccountStore, selected: CommentSender
         if (!expanded) return@LaunchedEffect
         loading = true
         try {
-            for ((source, _) in sources) {
-                if (source in remote || source in failed) continue
-                try {
-                    remote[source] = store.commentIdentities.list(owner, source)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    failed[source] = true
+            coroutineScope {
+                val concurrentReads = Semaphore(3)
+                for ((source, _) in sources) {
+                    if (source in remote || source in failed) continue
+                    launch {
+                        concurrentReads.withPermit {
+                            try {
+                                remote[source] = store.commentIdentities.list(owner, source)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                failed[source] = true
+                            }
+                        }
+                    }
                 }
             }
         } finally {
@@ -115,28 +127,19 @@ internal fun CommentSenderMenu(store: ZhihuAccountStore, selected: CommentSender
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            AppIcon(Icons.Default.ArrowDropDown, null, Modifier.size(AppDimens.IconSizeCompact), tint = skin.onSurfaceVariantActions)
+            AppIcon(Icons.Default.ArrowDropDown, null, Modifier.size(AppDimens.IconSizeCompact), tint = if (enabled) appPageActionColor() else skin.disabledOnSurface)
         }
         AppDropdownMenu(expanded, { expanded = false }, Modifier.testTag("comment_account_menu"), renderInRootScaffold = false) {
             Text(CommentsStrings.chooseSender, Modifier.padding(AppDimens.Space12).semantics { heading() }, style = LocalAppSkinTokens.current.footnote2)
             for (option in (local + sources.flatMap { remote[it.first].orEmpty() }).distinctBy { it.profile.id }) {
+                val current = shown?.id == option.profile.id
                 AppDropdownMenuItem(
-                    text = {
-                        Row(
-                            modifier = Modifier.widthIn(max = AppDimens.Space240),
-                            horizontalArrangement = Arrangement.spacedBy(AppDimens.Space8),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                option.profile.name,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (shown?.id == option.profile.id) AppIcon(Icons.Default.Check, CommentsStrings.currentSender)
-                        }
-                    },
-                    modifier = Modifier.testTag("comment_account_${option.profile.id}"),
+                    text = option.profile.name,
+                    selected = current,
+                    modifier = Modifier
+                        .widthIn(max = AppDimens.Space240)
+                        .testTag("comment_account_${option.profile.id}")
+                        .semantics { if (current) stateDescription = CommentsStrings.currentSender },
                     onClick = {
                         expanded = false
                         onSelect(option.takeUnless { it.profile.id == accounts.session.profile?.id })
@@ -146,7 +149,7 @@ internal fun CommentSenderMenu(store: ZhihuAccountStore, selected: CommentSender
             if (loading) Text(CommentsStrings.loadingLinkedAccounts, Modifier.padding(AppDimens.Space12))
             if (!loading && failed.isNotEmpty()) {
                 AppDropdownMenuItem(
-                    text = { Text(CommentsStrings.linkedAccountsLoadFailed) },
+                    text = CommentsStrings.linkedAccountsLoadFailed,
                     onClick = {
                         failed.clear()
                         attempt++

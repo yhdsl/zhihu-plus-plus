@@ -45,9 +45,9 @@ import com.github.zly2006.zhihu.i18n.NotificationsStrings
 import com.github.zly2006.zhihu.i18n.ReaderStrings
 import com.github.zly2006.zhihu.navigation.LocalNavigator
 import com.github.zly2006.zhihu.navigation.Notification
-import com.github.zly2006.zhihu.notification.rememberNotificationSettingsStore
 import com.github.zly2006.zhihu.runtime.account.rememberZhihuAccountStore
 import com.github.zly2006.zhihu.runtime.environment.rememberNotificationEnvironment
+import com.github.zly2006.zhihu.runtime.platform.rememberNotificationSettingsStore
 import com.github.zly2006.zhihu.runtime.platform.rememberUserMessageSink
 import com.github.zly2006.zhihu.ui.components.AppBottomSheet
 import com.github.zly2006.zhihu.ui.components.AppDialog
@@ -142,8 +142,9 @@ fun NotificationScreen() {
         },
     ) { paddingValues ->
         AppPullToRefreshBox(
-            isRefreshing = viewModel.isLoadingFirstPage,
-            onRefresh = { viewModel.refresh(environment) },
+            isRefreshing = viewModel.isRefreshingByUser,
+            refreshEnabled = !viewModel.isLoading,
+            onRefresh = { viewModel.refreshByUser(environment) },
             modifier = Modifier.fillMaxSize().consumeWindowInsets(paddingValues),
             contentPadding = notificationListPadding(paddingValues),
             scrollState = listState,

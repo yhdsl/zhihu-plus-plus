@@ -45,21 +45,18 @@ import com.github.zly2006.zhihu.data.AIGC_MARKING_ENABLED_PREFERENCE_KEY
 import com.github.zly2006.zhihu.i18n.APP_LANGUAGE_KEY
 import com.github.zly2006.zhihu.i18n.AppLanguage
 import com.github.zly2006.zhihu.i18n.AppLocale
+import com.github.zly2006.zhihu.i18n.ReaderStrings
 import com.github.zly2006.zhihu.i18n.SettingsSearchStrings
 import com.github.zly2006.zhihu.i18n.SettingsStrings
-import com.github.zly2006.zhihu.markdown.SELECTED_MATH_FONT_KEY
-import com.github.zly2006.zhihu.markdown.isCustomMathFontSupported
-import com.github.zly2006.zhihu.markdown.isTiqianMarkdownRendererAvailable
 import com.github.zly2006.zhihu.navigation.Account
 import com.github.zly2006.zhihu.navigation.LocalNavigator
 import com.github.zly2006.zhihu.navigation.NavDestination
 import com.github.zly2006.zhihu.navigation.Notification
 import com.github.zly2006.zhihu.notification.NotificationType
+import com.github.zly2006.zhihu.platform.MACOS_QUIT_ON_WINDOW_CLOSE_PREFERENCE_KEY
 import com.github.zly2006.zhihu.platform.SettingsStore
 import com.github.zly2006.zhihu.platform.defaultAnswerSwitchMode
-import com.github.zly2006.zhihu.platform.isAnswerSwipeSupported
 import com.github.zly2006.zhihu.platform.isBlocklistNlpSupported
-import com.github.zly2006.zhihu.platform.isPageTurnSupported
 import com.github.zly2006.zhihu.platform.platformName
 import com.github.zly2006.zhihu.reading.READING_PREFERENCES_KEY
 import com.github.zly2006.zhihu.reading.ReadingPublishedTimeMode
@@ -78,6 +75,7 @@ import com.github.zly2006.zhihu.theme.ThemeStyle
 import com.github.zly2006.zhihu.ui.ANSWER_DOUBLE_TAP_ACTION_PREFERENCE_KEY
 import com.github.zly2006.zhihu.ui.ARTICLE_USE_WEBVIEW_PREFERENCE_KEY
 import com.github.zly2006.zhihu.ui.AUTO_REFRESH_HOME_ON_STARTUP_PREFERENCE_KEY
+import com.github.zly2006.zhihu.ui.COMMENT_STYLE_PREFERENCE_KEY
 import com.github.zly2006.zhihu.ui.LocalSharedMainNavigationBarAvailable
 import com.github.zly2006.zhihu.ui.components.ANSWER_SWITCH_SENSITIVITY_PREFERENCE_KEY
 import com.github.zly2006.zhihu.ui.components.AppDimens
@@ -95,6 +93,7 @@ import com.github.zly2006.zhihu.ui.components.rememberPageTurnTarget
 import com.github.zly2006.zhihu.ui.components.settingSkinIsMiuix
 import com.github.zly2006.zhihu.ui.isLegacyWebViewSupported
 import com.github.zly2006.zhihu.ui.rememberObservedSetting
+import com.github.zly2006.zhihu.updater.AUTO_CHECK_UPDATES_PREFERENCE_KEY
 import com.github.zly2006.zhihu.viewmodel.ANSWER_VOTEUP_THRESHOLD_PREFERENCE_KEY
 import com.github.zly2006.zhihu.viewmodel.ARTICLE_FOLLOWERS_THRESHOLD_PREFERENCE_KEY
 import com.github.zly2006.zhihu.viewmodel.ARTICLE_VOTEUP_THRESHOLD_PREFERENCE_KEY
@@ -172,7 +171,7 @@ private data class SettingsSearchEntry(
 private val requiresFloatingBottomBar = SettingsSearchRequirement(
     hint = { SettingsStrings.requiresFloatingBar },
     parent = { Account.AppearanceSettings(setting = FLOATING_BOTTOM_BAR_PREFERENCE_KEY) },
-    isMet = { settings -> rememberObservedSetting(settings, FLOATING_BOTTOM_BAR_PREFERENCE_KEY) { getBoolean(FLOATING_BOTTOM_BAR_PREFERENCE_KEY, true) }.value },
+    isMet = { settings -> rememberObservedSetting(settings, FLOATING_BOTTOM_BAR_PREFERENCE_KEY) { getBoolean(FLOATING_BOTTOM_BAR_PREFERENCE_KEY, false) }.value },
 )
 private val requiresMiuixSkin = SettingsSearchRequirement(
     hint = { SettingsStrings.requiresMiuixSkin },
@@ -191,11 +190,6 @@ private val requiresDarkMode = SettingsSearchRequirement(
     hint = { SettingsStrings.darkModeOnly },
     parent = { Account.AppearanceSettings(setting = "nightMode") },
     isMet = { LocalAppTheme.current.snapshot.themeMode != ThemeMode.LIGHT },
-)
-private val requiresTiqianMarkdown = SettingsSearchRequirement(
-    hint = { SettingsStrings.requiresTiqian },
-    parent = { Account.ReadingSettings(setting = TIQIAN_MARKDOWN_PREFERENCE_KEY) },
-    isMet = { settings -> rememberObservedSetting(settings, TIQIAN_MARKDOWN_PREFERENCE_KEY) { getBoolean(TIQIAN_MARKDOWN_PREFERENCE_KEY, false) }.value },
 )
 private val requiresAnswerSwitch = SettingsSearchRequirement(
     hint = { SettingsStrings.requiresAnswerSwitch },
@@ -286,19 +280,15 @@ private fun buildSettingsSearchEntries(sharedMainNavigationBarAvailable: Boolean
     add(SettingsSearchEntry("appearance.autoHideArticleBottomBar", SettingsStrings.autoHideAnswerToolbar, SettingsSearchSection.Reading, SettingsStrings.searchHideToolbarDescription, Account.ReadingSettings(setting = "autoHideArticleBottomBar"), searchAliases(SettingsSearchStrings::appearanceAutoHideArticleBottomBar)))
     add(SettingsSearchEntry("appearance.buttonSkipAnswer", SettingsStrings.nextAnswerButton, SettingsSearchSection.Reading, SettingsStrings.nextAnswerButtonDescription, Account.ReadingSettings(setting = "buttonSkipAnswer"), searchAliases(SettingsSearchStrings::appearanceButtonSkipAnswer)))
     add(SettingsSearchEntry("appearance.pinAnswerDate", SettingsStrings.pinAnswerDate, SettingsSearchSection.Reading, SettingsStrings.searchPinDateDescription, Account.ReadingSettings(setting = "pinAnswerDate"), searchAliases(SettingsSearchStrings::appearancePinAnswerDate)))
-    if (isAnswerSwipeSupported) {
-        add(SettingsSearchEntry("appearance.answerSwitchMode", SettingsStrings.answerSwitchGesture, SettingsSearchSection.Reading, SettingsStrings.searchAnswerSwitchDescription, Account.ReadingSettings(setting = "answerSwitchMode"), searchAliases(SettingsSearchStrings::appearanceAnswerSwitchMode)))
+    add(SettingsSearchEntry("appearance.answerSwitchMode", SettingsStrings.answerSwitchGesture, SettingsSearchSection.Reading, SettingsStrings.searchAnswerSwitchDescription, Account.ReadingSettings(setting = "answerSwitchMode"), searchAliases(SettingsSearchStrings::appearanceAnswerSwitchMode)))
+    if (platformName == "Android") {
+        add(SettingsSearchEntry("appearance.pageTurnVolume", SettingsStrings.volumeKeyPageTurn, SettingsSearchSection.PageTurning, SettingsStrings.searchVolumePageTurnDescription, Account.PageTurnSettings(setting = PREF_VOLUME_KEY_PAGE_TURN), searchAliases(SettingsSearchStrings::appearancePageTurnVolume)))
     }
-    if (isPageTurnSupported) {
-        if (platformName == "Android") {
-            add(SettingsSearchEntry("appearance.pageTurnVolume", SettingsStrings.volumeKeyPageTurn, SettingsSearchSection.PageTurning, SettingsStrings.searchVolumePageTurnDescription, Account.PageTurnSettings(setting = PREF_VOLUME_KEY_PAGE_TURN), searchAliases(SettingsSearchStrings::appearancePageTurnVolume)))
-        }
-        add(SettingsSearchEntry("appearance.pageTurnSwitchAnswer", SettingsStrings.pageTurnSwitchAnswer, SettingsSearchSection.PageTurning, SettingsStrings.searchPageTurnAnswerDescription, Account.PageTurnSettings(setting = PREF_PAGE_TURN_SWITCH_ANSWER), searchAliases(SettingsSearchStrings::appearancePageTurnSwitchAnswer)))
-        add(SettingsSearchEntry("appearance.pageTurnFab", SettingsStrings.showPageTurnButton, SettingsSearchSection.PageTurning, SettingsStrings.showPageTurnButtonDescription, Account.PageTurnSettings(setting = PREF_SHOW_PAGE_TURN_FAB), searchAliases(SettingsSearchStrings::appearancePageTurnFab)))
-        add(SettingsSearchEntry("appearance.pageTurnDistance", SettingsStrings.pageTurnDistance, SettingsSearchSection.PageTurning, SettingsStrings.searchPageTurnDistanceDescription, Account.PageTurnSettings(setting = PREF_PAGE_TURN_PERCENT), searchAliases(SettingsSearchStrings::appearancePageTurnDistance)))
-        add(SettingsSearchEntry("appearance.pageTurnGuide", SettingsStrings.showPageTurnGuide, SettingsSearchSection.PageTurning, SettingsStrings.searchPageTurnGuideDescription, Account.PageTurnSettings(setting = PREF_SHOW_PAGE_TURN_GUIDE), searchAliases(SettingsSearchStrings::appearancePageTurnGuide)))
-        add(SettingsSearchEntry("appearance.contentEndMarker", SettingsStrings.showContentEndMarker, SettingsSearchSection.PageTurning, SettingsStrings.searchContentEndDescription, Account.PageTurnSettings(setting = PREF_SHOW_CONTENT_END_MARKER), searchAliases(SettingsSearchStrings::appearanceContentEndMarker)))
-    }
+    add(SettingsSearchEntry("appearance.pageTurnSwitchAnswer", SettingsStrings.pageTurnSwitchAnswer, SettingsSearchSection.PageTurning, SettingsStrings.searchPageTurnAnswerDescription, Account.PageTurnSettings(setting = PREF_PAGE_TURN_SWITCH_ANSWER), searchAliases(SettingsSearchStrings::appearancePageTurnSwitchAnswer)))
+    add(SettingsSearchEntry("appearance.pageTurnFab", SettingsStrings.showPageTurnButton, SettingsSearchSection.PageTurning, SettingsStrings.showPageTurnButtonDescription, Account.PageTurnSettings(setting = PREF_SHOW_PAGE_TURN_FAB), searchAliases(SettingsSearchStrings::appearancePageTurnFab)))
+    add(SettingsSearchEntry("appearance.pageTurnDistance", SettingsStrings.pageTurnDistance, SettingsSearchSection.PageTurning, SettingsStrings.searchPageTurnDistanceDescription, Account.PageTurnSettings(setting = PREF_PAGE_TURN_PERCENT), searchAliases(SettingsSearchStrings::appearancePageTurnDistance)))
+    add(SettingsSearchEntry("appearance.pageTurnGuide", SettingsStrings.showPageTurnGuide, SettingsSearchSection.PageTurning, SettingsStrings.searchPageTurnGuideDescription, Account.PageTurnSettings(setting = PREF_SHOW_PAGE_TURN_GUIDE), searchAliases(SettingsSearchStrings::appearancePageTurnGuide)))
+    add(SettingsSearchEntry("appearance.contentEndMarker", SettingsStrings.showContentEndMarker, SettingsSearchSection.PageTurning, SettingsStrings.searchContentEndDescription, Account.PageTurnSettings(setting = PREF_SHOW_CONTENT_END_MARKER), searchAliases(SettingsSearchStrings::appearanceContentEndMarker)))
     add(SettingsSearchEntry("appearance.answerDoubleTapAction", SettingsStrings.answerDoubleTap, SettingsSearchSection.Reading, SettingsStrings.searchDoubleTapDescription, Account.ReadingSettings(setting = ANSWER_DOUBLE_TAP_ACTION_PREFERENCE_KEY), searchAliases(SettingsSearchStrings::appearanceAnswerDoubleTapAction)))
     add(
         SettingsSearchEntry(
@@ -310,6 +300,7 @@ private fun buildSettingsSearchEntries(sharedMainNavigationBarAvailable: Boolean
             searchAliases(SettingsSearchStrings::appearanceBottomBar),
         ),
     )
+    add(SettingsSearchEntry("appearance.commentStyle", SettingsStrings.compactCommentInput, SettingsSearchSection.Navigation, SettingsStrings.compactCommentInputDescription, Account.NavigationSettings(setting = COMMENT_STYLE_PREFERENCE_KEY)))
     add(SettingsSearchEntry("appearance.shareAction", SettingsStrings.shareAction, SettingsSearchSection.Navigation, SettingsStrings.searchShareActionDescription, Account.NavigationSettings(setting = "shareAction"), searchAliases(SettingsSearchStrings::appearanceShareAction)))
     add(SettingsSearchEntry("appearance.showSearchHotSearch", SettingsStrings.showHotSearches, SettingsSearchSection.Navigation, SettingsStrings.searchHotSearchesDescription, Account.NavigationSettings(setting = "showSearchHotSearch"), searchAliases(SettingsSearchStrings::appearanceShowSearchHotSearch)))
     add(SettingsSearchEntry("appearance.showSearchHistory", SettingsStrings.recordSearchHistory, SettingsSearchSection.Navigation, SettingsStrings.searchHistoryDescription, Account.NavigationSettings(setting = "showSearchHistory"), searchAliases(SettingsSearchStrings::appearanceShowSearchHistory)))
@@ -320,14 +311,18 @@ private fun buildSettingsSearchEntries(sharedMainNavigationBarAvailable: Boolean
         add(SettingsSearchEntry("appearance.floatingBottomBarStyle", SettingsStrings.floatingBottomBarStyle, SettingsSearchSection.Appearance, SettingsStrings.searchFloatingBarStyleDescription, Account.AppearanceSettings(setting = FLOATING_BOTTOM_BAR_STYLE_PREFERENCE_KEY), searchAliases(SettingsSearchStrings::appearanceFloatingBottomBarStyle), requiresFloatingBottomBar))
     }
     add(SettingsSearchEntry("reading.contentAndHome", SettingsStrings.typography, SettingsSearchSection.Reading, SettingsStrings.searchTypographyDescription, Account.ReadingSettings(setting = "contentAndHome"), searchAliases(SettingsSearchStrings::readingContentAndHome)))
-    if (isTiqianMarkdownRendererAvailable) {
-        add(SettingsSearchEntry("reading.tiqianMarkdown", SettingsStrings.tiqianRenderer, SettingsSearchSection.Reading, SettingsStrings.searchTiqianDescription, Account.ReadingSettings(setting = TIQIAN_MARKDOWN_PREFERENCE_KEY), searchAliases(SettingsSearchStrings::readingTiqianMarkdown)))
-        add(SettingsSearchEntry("reading.tiqianMathFont", SettingsStrings.sansMathFont, SettingsSearchSection.Reading, SettingsStrings.searchMathFontDescription, Account.ReadingSettings(setting = TIQIAN_MATH_FONT_PREFERENCE_KEY), searchAliases(SettingsSearchStrings::readingTiqianMathFont), requiresTiqianMarkdown))
-    }
-    if (isCustomMathFontSupported) {
-        add(SettingsSearchEntry("reading.mathFont", SettingsStrings.mathFont, SettingsSearchSection.Reading, SettingsStrings.mathFontDescription, Account.ReadingSettings(setting = SELECTED_MATH_FONT_KEY), searchAliases(SettingsSearchStrings::readingMathFont)))
-    }
+    add(
+        SettingsSearchEntry(
+            "reading.mathFont",
+            SettingsStrings.mathFont,
+            SettingsSearchSection.Reading,
+            SettingsStrings.mathFontPending,
+            Account.ReadingSettings(setting = SELECTED_MATH_FONT_KEY),
+            searchAliases(SettingsSearchStrings::readingMathFont),
+        ),
+    )
     if (isReadingPlayerSupported) {
+        add(SettingsSearchEntry("playback.engine", SettingsStrings.readingEngine, SettingsSearchSection.Playback, SettingsStrings.readingEngineDescription, Account.ReadingPlaybackSettings(setting = READING_PLAYBACK_ENGINE_KEY), listOf("TTS")))
         add(SettingsSearchEntry("playback.preview", SettingsStrings.readingTemplate, SettingsSearchSection.Playback, SettingsStrings.searchReadingPreviewDescription, Account.ReadingPlaybackSettings(setting = READING_PLAYBACK_TEMPLATE_PREVIEW_KEY), searchAliases(SettingsSearchStrings::playbackPreview)))
         add(SettingsSearchEntry("playback.fields", SettingsStrings.readingContent, SettingsSearchSection.Playback, SettingsStrings.searchReadingFieldsDescription, Account.ReadingPlaybackSettings(setting = READING_PLAYBACK_FIELD_ORDER_KEY), searchAliases(SettingsSearchStrings::playbackFields)))
         add(SettingsSearchEntry("playback.publishedTimeMode", SettingsStrings.timeFormat, SettingsSearchSection.Playback, SettingsStrings.searchTimeFormatDescription, Account.ReadingPlaybackSettings(setting = READING_PLAYBACK_PUBLISHED_TIME_MODE_KEY), searchAliases(SettingsSearchStrings::playbackPublishedTimeMode), requiresPublishedAt))
@@ -393,6 +388,7 @@ private fun buildSettingsSearchEntries(sharedMainNavigationBarAvailable: Boolean
         add(SettingsSearchEntry("system.webDeleteApp", SettingsStrings.webDeleteTitle, SettingsSearchSection.System, SettingsStrings.webDeleteDescription, Account.SystemAndUpdateSettings(setting = "webDeleteApp"), searchAliases(SettingsSearchStrings::systemWebDeleteApp)))
     }
     add(SettingsSearchEntry("system.githubToken", "GitHub Token", SettingsSearchSection.System, SettingsStrings.searchGithubTokenDescription, Account.SystemAndUpdateSettings(setting = "githubToken"), searchAliases(SettingsSearchStrings::systemGithubToken)))
+    add(SettingsSearchEntry("system.autoCheckUpdates", SettingsStrings.autoCheckUpdates, SettingsSearchSection.System, autoCheckUpdatesDescription(browserPlatform = platformName == "Web"), Account.SystemAndUpdateSettings(setting = AUTO_CHECK_UPDATES_PREFERENCE_KEY)))
     add(SettingsSearchEntry("system.checkNightlyUpdates", SettingsStrings.checkNightlyUpdates, SettingsSearchSection.System, SettingsStrings.searchNightlyDescription, Account.SystemAndUpdateSettings(setting = "checkNightlyUpdates"), searchAliases(SettingsSearchStrings::systemCheckNightlyUpdates)))
     add(SettingsSearchEntry("system.allowTelemetry", SettingsStrings.allowTelemetry, SettingsSearchSection.System, SettingsStrings.searchTelemetryDescription, Account.SystemAndUpdateSettings(setting = "allowTelemetry"), searchAliases(SettingsSearchStrings::systemAllowTelemetry)))
     add(SettingsSearchEntry("system.aigcMarking", SettingsStrings.aigcMarking, SettingsSearchSection.System, SettingsStrings.searchAigcDescription, Account.SystemAndUpdateSettings(setting = AIGC_MARKING_ENABLED_PREFERENCE_KEY), searchAliases(SettingsSearchStrings::systemAigcMarking)))
@@ -434,9 +430,7 @@ private fun buildSettingsSearchEntries(sharedMainNavigationBarAvailable: Boolean
     }
     add(SettingsSearchEntry("reading.lineHeight", SettingsStrings.lineHeight, SettingsSearchSection.Reading, SettingsStrings.searchLineHeightDescription, Account.ReadingSettings(setting = PREF_LINE_HEIGHT), searchAliases(SettingsSearchStrings::readingLineHeight)))
     add(SettingsSearchEntry("reading.blockSpacing", SettingsStrings.paragraphSpacing, SettingsSearchSection.Reading, SettingsStrings.searchParagraphSpacingDescription, Account.ReadingSettings(setting = PREF_BLOCK_SPACING), searchAliases(SettingsSearchStrings::readingBlockSpacing)))
-    if (isAnswerSwipeSupported) {
-        add(SettingsSearchEntry("reading.answerSwitchSensitivity", SettingsStrings.answerSwitchSensitivity, SettingsSearchSection.Reading, SettingsStrings.searchAnswerSensitivityDescription, Account.ReadingSettings(setting = ANSWER_SWITCH_SENSITIVITY_PREFERENCE_KEY), searchAliases(SettingsSearchStrings::readingAnswerSwitchSensitivity), requiresAnswerSwitch))
-    }
+    add(SettingsSearchEntry("reading.answerSwitchSensitivity", SettingsStrings.answerSwitchSensitivity, SettingsSearchSection.Reading, SettingsStrings.searchAnswerSensitivityDescription, Account.ReadingSettings(setting = ANSWER_SWITCH_SENSITIVITY_PREFERENCE_KEY), searchAliases(SettingsSearchStrings::readingAnswerSwitchSensitivity), requiresAnswerSwitch))
     add(SettingsSearchEntry("recommend.autoRefreshHomeOnStartup", SettingsStrings.autoRefreshHome, SettingsSearchSection.Feed, SettingsStrings.searchAutoRefreshDescription, Account.FeedSettings(setting = AUTO_REFRESH_HOME_ON_STARTUP_PREFERENCE_KEY), searchAliases(SettingsSearchStrings::recommendAutoRefreshHomeOnStartup)))
     listOf(
         ANSWER_VOTEUP_THRESHOLD_PREFERENCE_KEY to SettingsStrings.answerMinimumVotes,
@@ -449,6 +443,7 @@ private fun buildSettingsSearchEntries(sharedMainNavigationBarAvailable: Boolean
     ).forEach { (key, title) ->
         add(SettingsSearchEntry("recommend.threshold.$key", title, SettingsSearchSection.Filtering, SettingsStrings.searchQualityThresholdDescription, Account.RecommendSettings(setting = key), searchAliases(SettingsSearchStrings::recommendThresholdQuality), requiresQualityFilter))
     }
+    add(SettingsSearchEntry("recommend.clearExpiredExposure", SettingsStrings.clearExpiredExposure, SettingsSearchSection.Filtering, SettingsStrings.clearExpiredExposureDescription, Account.RecommendSettings(setting = "clearExpiredExposure")))
     add(SettingsSearchEntry("recommend.clearExposureRecords", SettingsStrings.clearExposureRecords, SettingsSearchSection.Filtering, SettingsStrings.searchClearExposureDescription, Account.RecommendSettings(setting = "clearExposureRecords"), searchAliases(SettingsSearchStrings::recommendClearExposureRecords)))
     add(
         SettingsSearchEntry(
@@ -489,6 +484,16 @@ private fun buildSettingsSearchEntries(sharedMainNavigationBarAvailable: Boolean
             description = SettingsStrings.searchCheckConnectionDescription,
             destination = Account.WebDavSync,
             keywords = searchAliases(SettingsSearchStrings::aboutWebdavCheckConnection),
+        ),
+    )
+    add(
+        SettingsSearchEntry(
+            id = "about.communityCredits",
+            title = ReaderStrings.communityCredits,
+            section = SettingsSearchSection.About,
+            description = ReaderStrings.communityCreditsDescription,
+            destination = Account.CommunityCredits,
+            keywords = searchAliases(SettingsSearchStrings::aboutCommunityCredits),
         ),
     )
     add(

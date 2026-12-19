@@ -38,7 +38,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,11 +66,8 @@ import com.github.zly2006.zhihu.i18n.ReaderStrings
 import com.github.zly2006.zhihu.i18n.WidgetsStrings
 import com.github.zly2006.zhihu.navigation.Account
 import com.github.zly2006.zhihu.navigation.LocalNavigator
-import com.github.zly2006.zhihu.runtime.platform.rememberSettingsStore
 import com.github.zly2006.zhihu.theme.LocalAppSkinTokens
-import com.github.zly2006.zhihu.ui.rememberObservedSetting
-import com.github.zly2006.zhihu.ui.subscreens.PREF_FONT_SIZE
-import com.github.zly2006.zhihu.ui.subscreens.PREF_LINE_HEIGHT
+import com.github.zly2006.zhihu.ui.subscreens.rememberReadingTextPreferences
 import com.github.zly2006.zhihu.viewmodel.QUALITY_FILTER_MODE_PREFERENCE_KEY
 
 /**
@@ -96,7 +92,7 @@ internal fun FeedCardMenuBox(
     ) {
         menuItems { onShowMenuChange(false) }
         AppDropdownMenuItem(
-            text = { Text(WidgetsStrings.appearanceSettings) },
+            text = WidgetsStrings.appearanceSettings,
             onClick = {
                 onShowMenuChange(false)
                 navigator.onNavigate(Account.AppearanceSettings())
@@ -104,7 +100,7 @@ internal fun FeedCardMenuBox(
         )
         if (item.isQualityFiltered) {
             AppDropdownMenuItem(
-                text = { Text(WidgetsStrings.adjustQualityFilter) },
+                text = WidgetsStrings.adjustQualityFilter,
                 onClick = {
                     onShowMenuChange(false)
                     navigator.onNavigate(Account.RecommendSettings(QUALITY_FILTER_MODE_PREFERENCE_KEY))
@@ -129,10 +125,9 @@ internal fun FeedCardContent(
     showSourceLabel: Boolean,
     titleTrailingContent: (@Composable () -> Unit)?,
     prominentMetadata: (@Composable () -> Unit)?,
+    detailsContent: (@Composable () -> Unit)?,
 ) {
-    val settings = rememberSettingsStore()
-    val fontSizePercent by rememberObservedSetting(settings, PREF_FONT_SIZE) { getInt(PREF_FONT_SIZE, 100) }
-    val lineHeightPercent by rememberObservedSetting(settings, PREF_LINE_HEIGHT) { getInt(PREF_LINE_HEIGHT, 160) }
+    val (fontSizePercent, lineHeightPercent) = rememberReadingTextPreferences()
     val visiblePinImages = pinImages.takeIf { showFeedThumbnail && !item.isFiltered }.orEmpty()
     val sourceLabel = item.feed?.sourceLabel.takeUnless { item.isFiltered }
     val navigator = LocalNavigator.current
@@ -158,6 +153,8 @@ internal fun FeedCardContent(
             moreMenu()
         }
     }
+    val thumbnail = thumbnailModel.takeIf { showFeedThumbnail && !item.isFiltered }
+    val summary = item.summary?.takeIf { it.isNotBlank() }
     if (item.title.isNotEmpty()) {
         val titleStyle = if (isMiuix) {
             LocalAppSkinTokens.current.title4.copy(fontWeight = FontWeight.SemiBold)
@@ -170,7 +167,7 @@ internal fun FeedCardContent(
             titleStyle.lineHeight * fontSizePercent / 100
         }
         Row(
-            modifier = Modifier.padding(bottom = AppDimens.FeedCardTitleSpacing),
+            modifier = Modifier.padding(bottom = if (summary != null) AppDimens.FeedCardTitleSpacing else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(AppDimens.Space6),
         ) {
@@ -188,42 +185,49 @@ internal fun FeedCardContent(
         }
     }
     Column {
-        Row {
-            Text(
-                text = item.cardText(item.summary.orEmpty(), MaterialTheme.colorScheme.primary),
-                style = (if (isMiuix) LocalAppSkinTokens.current.body2 else MaterialTheme.typography.bodyMedium).copy(
-                    fontSize = 14.sp * fontSizePercent / 100,
-                    lineHeight = 14.sp * fontSizePercent / 100 * lineHeightPercent / 100,
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (thumbnailModel != null && showFeedThumbnail && !item.isFiltered) {
-                Spacer(modifier = Modifier.width(AppDimens.FeedCardThumbnailSpacing))
-                AsyncImage(
-                    model = thumbnailModel,
-                    contentDescription = WidgetsStrings.thumbnail,
-                    modifier = Modifier
-                        .padding(top = AppDimens.Space8)
-                        .sizeIn(
-                            maxHeight = AppDimens.FeedCardThumbnailMaxHeight,
-                            maxWidth = AppDimens.FeedCardThumbnailMaxWidth,
-                        ).clip(RoundedCornerShape(AppDimens.SmallCornerRadius)),
-                    contentScale = ContentScale.FillHeight,
-                )
+        if (summary != null || thumbnail != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(AppDimens.FeedCardThumbnailSpacing)) {
+                if (summary != null) {
+                    Text(
+                        text = item.cardText(summary, MaterialTheme.colorScheme.primary),
+                        style = (if (isMiuix) LocalAppSkinTokens.current.body2 else MaterialTheme.typography.bodyMedium).copy(
+                            fontSize = 14.sp * fontSizePercent / 100,
+                            lineHeight = 14.sp * fontSizePercent / 100 * lineHeightPercent / 100,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                if (thumbnail != null) {
+                    AsyncImage(
+                        model = thumbnail,
+                        contentDescription = WidgetsStrings.thumbnail,
+                        modifier = Modifier
+                            .padding(top = AppDimens.Space8)
+                            .sizeIn(
+                                maxHeight = AppDimens.FeedCardThumbnailMaxHeight,
+                                maxWidth = AppDimens.FeedCardThumbnailMaxWidth,
+                            ).clip(RoundedCornerShape(AppDimens.SmallCornerRadius)),
+                        contentScale = ContentScale.FillHeight,
+                    )
+                }
             }
         }
         PinFeedImages(images = visiblePinImages, modifier = Modifier.padding(top = AppDimens.Space8))
-        val details = if (prominentMetadata == null) item.displayDetails else ""
+        val customDetails = detailsContent.takeIf { prominentMetadata == null && !item.isFiltered }
+        val details = if (prominentMetadata == null && customDetails == null) item.displayDetails else ""
+        val hasDetails = details.isNotEmpty() || customDetails != null
         val rawAuthor = item.rawAuthor
         val avatarSrc = (item.avatarSrc ?: rawAuthor?.avatarUrl)?.takeIf(String::isNotBlank)
         val authorName = (item.authorName ?: rawAuthor?.name)
             ?.let { item.feed.plainSearchText(it) }
             ?.takeUnless { it.isBlank() || it == "loading..." }
         val hasAuthorLine = avatarSrc != null || authorName != null
-        if (details.isNotEmpty() || hasAuthorLine) {
+        if (hasDetails || hasAuthorLine) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = AppDimens.Space8),
                 verticalAlignment = Alignment.CenterVertically,
@@ -278,7 +282,9 @@ internal fun FeedCardContent(
                             }
                         }
                     }
-                    if (details.isNotEmpty()) {
+                    if (customDetails != null) {
+                        customDetails()
+                    } else if (details.isNotEmpty()) {
                         Text(
                             text = item.feed.plainSearchText(details),
                             style = if (isMiuix) LocalAppSkinTokens.current.footnote2 else MaterialTheme.typography.labelSmall,
@@ -288,7 +294,7 @@ internal fun FeedCardContent(
                         )
                     }
                 }
-                if (details.isNotEmpty()) moreMenu()
+                if (hasDetails) moreMenu()
             }
         }
     }
@@ -300,7 +306,10 @@ private fun PinFeedImages(
     modifier: Modifier = Modifier,
 ) {
     when (images.size) {
-        0 -> return
+        0 -> {
+            return
+        }
+
         1 -> {
             val image = images.single()
             AsyncImage(
@@ -314,6 +323,7 @@ private fun PinFeedImages(
                 contentScale = ContentScale.Crop,
             )
         }
+
         in 2..4 -> {
             Row(
                 modifier = modifier
@@ -340,6 +350,7 @@ private fun PinFeedImages(
                 }
             }
         }
+
         else -> {
             val visibleImages = images.take(9)
             Column(

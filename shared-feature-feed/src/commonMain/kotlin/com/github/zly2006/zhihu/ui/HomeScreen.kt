@@ -56,12 +56,14 @@ import com.github.zly2006.zhihu.navigation.Search
 import com.github.zly2006.zhihu.navigation.requestLoginNavigation
 import com.github.zly2006.zhihu.notification.OnlineHomeNotification
 import com.github.zly2006.zhihu.notification.OnlineHomeNotificationRepository
-import com.github.zly2006.zhihu.notification.rememberNotificationSettingsStore
 import com.github.zly2006.zhihu.platform.UserMessageDuration
 import com.github.zly2006.zhihu.platform.appPrivateTextFile
 import com.github.zly2006.zhihu.reading.RegisterReadingQueueSource
 import com.github.zly2006.zhihu.runtime.account.rememberZhihuAccountStore
 import com.github.zly2006.zhihu.runtime.environment.rememberPageEnvironment
+import com.github.zly2006.zhihu.runtime.platform.rememberAppVersionInfo
+import com.github.zly2006.zhihu.runtime.platform.rememberHomeIsDebuggable
+import com.github.zly2006.zhihu.runtime.platform.rememberNotificationSettingsStore
 import com.github.zly2006.zhihu.runtime.platform.rememberSettingsStore
 import com.github.zly2006.zhihu.runtime.platform.rememberUserMessageSink
 import com.github.zly2006.zhihu.runtime.storage.filter.getContentFilterDatabase
@@ -87,16 +89,16 @@ import com.github.zly2006.zhihu.ui.state.rememberAccountUiState
 import com.github.zly2006.zhihu.ui.state.rememberVisitViewModelStoreOwner
 import com.github.zly2006.zhihu.ui.subscreens.DEFAULT_FAB_OPACITY
 import com.github.zly2006.zhihu.ui.subscreens.PREF_FAB_OPACITY
-import com.github.zly2006.zhihu.ui.subscreens.SystemUpdateState
-import com.github.zly2006.zhihu.ui.subscreens.rememberSystemUpdateState
+import com.github.zly2006.zhihu.updater.SystemUpdateState
+import com.github.zly2006.zhihu.updater.rememberSystemUpdateState
 import com.github.zly2006.zhihu.util.AppLog
 import com.github.zly2006.zhihu.util.ZhihuFetchSignature
 import com.github.zly2006.zhihu.util.json
 import com.github.zly2006.zhihu.util.raiseForStatus
 import com.github.zly2006.zhihu.viewmodel.feed.HomeFeedStateViewModel
 import com.github.zly2006.zhihu.viewmodel.feed.HomeFeedViewModel
-import com.github.zly2006.zhihu.viewmodel.filter.readHomeFeedFilterPolicy
 import com.github.zly2006.zhihu.viewmodel.local.LocalHomeFeedViewModel
+import com.github.zly2006.zhihu.viewmodel.notification.shouldShowNotification
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -155,6 +157,7 @@ fun HomeScreen(
     accountSheet: @Composable (visible: Boolean, onDismiss: () -> Unit, unreadCount: Int, showUnreadBadge: Boolean) -> Unit,
     showTopActions: Boolean = true,
     isActive: Boolean = true,
+    onUnreadCountChange: (Int) -> Unit = {},
 ) {
     val readingPlayerOverlayPadding = LocalReadingPlayerOverlayPadding.current
     val navigator = LocalNavigator.current
@@ -167,11 +170,17 @@ fun HomeScreen(
     val account = rememberAccountUiState().value
     val isBrowserPlatform = accountStore.isBrowserPlatform
 
-    /** 关注豁免属于当前账号；所有平台的内存卡片和启动缓存均按身份分区。 */
-    val feedOwner = remember(account.login, account.id) {
+    val loginForRecommendation by rememberObservedSetting(settings, "loginForRecommendation") {
+        getBoolean("loginForRecommendation", true)
+    }
+    val useAccountForFeed = account.login && loginForRecommendation
+
+    /** 同一账号切换推荐身份后，不复用登录态的在途分页或启动快照。 */
+    val feedOwner = remember(account.login, account.id, useAccountForFeed) {
         when {
             !account.login -> "guest"
-            else -> ZhihuFetchSignature.md5Hex(account.id.encodeToByteArray())
+            useAccountForFeed -> ZhihuFetchSignature.md5Hex(account.id.encodeToByteArray())
+            else -> ZhihuFetchSignature.md5Hex("guest:${account.id}".encodeToByteArray())
         }
     }
     val notificationSettings = rememberNotificationSettingsStore()
@@ -179,18 +188,17 @@ fun HomeScreen(
     val coroutineScope = rememberAccountCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    val autoRefreshOnStartup = settings.getBoolean(AUTO_REFRESH_HOME_ON_STARTUP_PREFERENCE_KEY, true)
+    val autoRefreshOnStartup by rememberObservedSetting(settings, AUTO_REFRESH_HOME_ON_STARTUP_PREFERENCE_KEY) {
+        getBoolean(AUTO_REFRESH_HOME_ON_STARTUP_PREFERENCE_KEY, true)
+    }
     val showUnreadBadge = notificationSettings.getUnreadBadgeEnabled()
     var showAccountBottomSheet by remember { mutableStateOf(false) }
 
     val missingRequiredCookie = account.login && !account.hasRequiredCookie
-    val currentRecommendationMode = if (!account.login) {
-        RecommendationMode.WEB
-    } else {
-        RecommendationMode.entries.find {
-            it.key == settings.getString("recommendationMode", RecommendationMode.MIXED.key)
-        } ?: RecommendationMode.MIXED
+    val modeKey by rememberObservedSetting(settings, "recommendationMode") {
+        getString("recommendationMode", RecommendationMode.MIXED.key)
     }
+    val currentRecommendationMode = RecommendationMode.resolve(modeKey, useAccountForFeed)
     val startupCacheFile = remember(currentRecommendationMode, feedOwner) {
         appPrivateTextFile(homeFeedStartupCacheFileName(currentRecommendationMode, feedOwner))
     }
@@ -212,7 +220,7 @@ fun HomeScreen(
     val filterDatabase = remember { getContentFilterDatabase() }
     val viewModel: HomeFeedStateViewModel = when (currentRecommendationMode) {
         RecommendationMode.LOCAL -> viewModel(key = "home-local:$feedOwner") { LocalHomeFeedViewModel(accountStore, settings, filterDatabase) { getLocalContentDatabase().contentDao() } }
-        else -> viewModel(key = "home-${currentRecommendationMode.key}:$feedOwner") { HomeFeedViewModel(settings, filterDatabase, currentRecommendationMode, captureDiagnostics = isDebuggable) }
+        else -> viewModel(key = "home-${currentRecommendationMode.key}:$feedOwner") { HomeFeedViewModel(settings, filterDatabase, currentRecommendationMode, useAccountForFeed, captureDiagnostics = isDebuggable) }
     }
     val remoteHistory = viewModel.remoteHistory
     val localHomeViewModel = viewModel as? LocalHomeFeedViewModel
@@ -235,16 +243,7 @@ fun HomeScreen(
 
     var cachedScrollToTopTrigger by remember { mutableIntStateOf(scrollToTopTrigger) }
     LaunchedEffect(scrollToTopTrigger) {
-        when (
-            topLevelReselectAction(
-                triggerDelta = scrollToTopTrigger - cachedScrollToTopTrigger,
-                isAtTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0,
-            )
-        ) {
-            TopLevelReselectAction.Refresh -> viewModel.refresh(paginationEnvironment)
-            TopLevelReselectAction.ScrollToTop -> listState.animateScrollToItem(0)
-            null -> {}
-        }
+        listState.handleTabReselect(scrollToTopTrigger - cachedScrollToTopTrigger) { viewModel.refresh(paginationEnvironment) }
         cachedScrollToTopTrigger = scrollToTopTrigger
     }
 
@@ -254,12 +253,16 @@ fun HomeScreen(
         if (!account.login || !isActive || !showUnreadBadge) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             try {
-                val total = paginationEnvironment
+                val overview = paginationEnvironment
                     .get("$MOBILE_NOTIFICATION_MESSAGE_URL?limit=20", ZhihuRequestProfile.Mobile)
                     .raiseForStatus()
                     .json<MobileNotificationMessageOverview>()
-                    .totalUnreadCount
-                if (accountStore.client === unreadOwner) unreadCount = total
+                val total = overview.head.sumOf { it.unreadCount } +
+                    overview.data.filter(notificationSettings::shouldShowNotification).sumOf { it.unreadCount }
+                if (accountStore.client === unreadOwner) {
+                    unreadCount = total
+                    onUnreadCountChange(total)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -303,63 +306,28 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(lifecycleOwner, viewModel, startupCacheFile, account.login, account.id, autoRefreshOnStartup, isActive) {
+    LaunchedEffect(lifecycleOwner, viewModel, startupCacheFile, account.login, account.id, loginForRecommendation, autoRefreshOnStartup, isActive) {
         if (!isActive) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            if (account.login &&
+            if (useAccountForFeed &&
                 !missingRequiredCookie &&
-                settings.getBoolean("enableContentFilter", true) &&
-                !settings.getBoolean("reverseBlock", false)
+                settings.readBatch { getBoolean("enableContentFilter", true) && !getBoolean("reverseBlock", false) }
             ) {
                 remoteHistory.start(viewModel.viewModelScope, paginationEnvironment, account.id)
             }
-            if (homeState.takeGuestLoginPrompt(account.login, settings.getBoolean("loginForRecommendation", true))) {
+            if (homeState.takeGuestLoginPrompt(account.login, loginForRecommendation)) {
                 requestLoginNavigation()
             } else if (!viewModel.startupAttempted && viewModel.displayItems.isEmpty() && !viewModel.isLoading && viewModel.completedPageCount == 0) {
-                viewModel.startupAttempted = true
-                try {
-                    run {
-                        if (autoRefreshOnStartup) {
-                            viewModel.refresh(paginationEnvironment)
-                            return@run
-                        }
-                        val generation = viewModel.pageGeneration
-                        val client = paginationEnvironment.httpClient()
-                        val serialized = withContext(Dispatchers.Default) {
-                            runCatching { startupCacheFile.read() }
-                        }.getOrElse {
-                            if (isBrowserPlatform) userMessages.showShortMessage(FeedStrings.cacheReadFailed)
-                            null
-                        }
-                        if (generation != viewModel.pageGeneration || paginationEnvironment.httpClient() !== client || viewModel.isLoading) return@run
-                        if (serialized.isNullOrBlank()) {
-                            viewModel.refresh(paginationEnvironment)
-                            return@run
-                        }
-                        val policy = readHomeFeedFilterPolicy(settings, filterDatabase)
-                        val cachedItems = decodeHomeFeedStartupSnapshot(serialized, policy.fingerprint)
-                        if (generation != viewModel.pageGeneration || paginationEnvironment.httpClient() !== client || viewModel.isLoading) return@run
-                        if (cachedItems.isEmpty()) {
-                            viewModel.refresh(paginationEnvironment)
-                            return@run
-                        }
-                        remoteHistory.awaitRecentPage()
-                        val unreadCachedItems = remoteHistory.filterRemoteReads(cachedItems)
-                        val currentPolicy = readHomeFeedFilterPolicy(settings, filterDatabase)
-                        if (generation != viewModel.pageGeneration || paginationEnvironment.httpClient() !== client || viewModel.isLoading) return@run
-                        if (unreadCachedItems.isEmpty() || currentPolicy.fingerprint != policy.fingerprint) {
-                            viewModel.refresh(paginationEnvironment)
-                        } else {
-                            viewModel.restoreStartupItems(unreadCachedItems, policy.fingerprint)
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    viewModel.startupAttempted = false
-                    throw e
-                } catch (e: Exception) {
-                    AppLog.e("HomeScreen", "Failed to validate home feed snapshot", e)
-                    if (!viewModel.isLoading && viewModel.displayItems.isEmpty()) viewModel.refresh(paginationEnvironment)
-                }
+                restoreHomeFeed(
+                    viewModel,
+                    paginationEnvironment,
+                    settings,
+                    filterDatabase,
+                    startupCacheFile,
+                    autoRefreshOnStartup,
+                    isBrowserPlatform,
+                    userMessages,
+                )
             }
         }
     }
@@ -379,12 +347,11 @@ fun HomeScreen(
         snapshotFlow { viewModel.snapshotRevision }.collect { revision ->
             if (revision == 0) return@collect
             val (items, fingerprint) = viewModel.startupSnapshot() ?: return@collect
-            encodeHomeFeedStartupSnapshot(items, fingerprint)?.let { serialized ->
-                withContext(Dispatchers.Default) {
-                    runCatching { startupCacheFile.write(serialized) }
-                }.onFailure {
-                    if (isBrowserPlatform) userMessages.showShortMessage(FeedStrings.cacheSaveFailed)
-                }
+            withContext(Dispatchers.Default) {
+                val serialized = encodeHomeFeedStartupSnapshot(items, fingerprint) ?: return@withContext null
+                runCatching { startupCacheFile.write(serialized) }
+            }?.onFailure {
+                if (isBrowserPlatform) userMessages.showShortMessage(FeedStrings.cacheSaveFailed)
             }
         }
     }

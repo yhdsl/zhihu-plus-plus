@@ -167,7 +167,12 @@ fun SearchScreen(
             }
             settings.putString(SEARCH_HISTORY_KEY, ZhihuJson.json.encodeToString(searchHistoryItems.toList()))
         }
-        navigator.onNavigate(search.copy(query = trimmedQuery))
+        val next = search.copy(query = trimmedQuery)
+        if (isMemberSearch || search.query.isNotBlank()) {
+            navigator.onReplace(next)
+        } else {
+            navigator.onNavigate(next)
+        }
     }
 
     suspend fun fetchHotSearch() {
@@ -227,7 +232,7 @@ fun SearchScreen(
 
     LaunchedEffect(shouldAutoFocusSearchInput) {
         if (shouldAutoFocusSearchInput) {
-            /** 导航切换先让出执行，再请求输入焦点。 */
+            // 导航切换先让出执行，再请求输入焦点。
             yield()
             searchInputFocusRequester.requestFocus()
             keyboardController?.show()

@@ -19,11 +19,13 @@ package com.github.zly2006.zhihu.viewmodel.comment
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewModelScope
 import com.github.zly2006.zhihu.account.CommentSender
 import com.github.zly2006.zhihu.data.CommentSortOrder
 import com.github.zly2006.zhihu.data.DataHolder
+import com.github.zly2006.zhihu.data.applyZhihuMobileHeaders
 import com.github.zly2006.zhihu.i18n.DomainStrings
 import com.github.zly2006.zhihu.navigation.CommentHolder
 import com.github.zly2006.zhihu.navigation.NavDestination
@@ -40,7 +42,6 @@ import com.github.zly2006.zhihu.viewmodel.sendFailureText
 import com.github.zly2006.zhihu.viewmodel.setCommentLiked
 import io.ktor.client.HttpClient
 import io.ktor.client.request.HttpRequestBuilder
-import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
@@ -87,7 +88,7 @@ abstract class BaseCommentViewModel(
         val status = json["comment_status"] as? JsonObject ?: return {}
         if (status["type"]?.jsonPrimitive?.intOrNull != 1) return {}
         val reason = status["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
-        /** 关闭评论仍返回非终止空页，必须停止跟随 next；https://github.com/zly2006/zhihu-plus-plus/issues/758 */
+        // 关闭评论仍返回非终止空页，必须停止跟随 next；https://github.com/zly2006/zhihu-plus-plus/issues/758
         return { closedReason = reason }
     }
 
@@ -175,7 +176,7 @@ abstract class BaseCommentViewModel(
                     accepted = true
                     check(sender == null || model.author.id == sender.profile.id) { DomainStrings.commentAuthorMismatch }
                     if (sender == null || (!model.isVisibleOnlyToMyself && !model.reviewing)) {
-                        /** 别的发送身份拥有的操作权限不能带入当前阅读账号。 */
+                        // 别的发送身份拥有的操作权限不能带入当前阅读账号。
                         mutableData.add(0, if (sender == null) model else model.copy(canDelete = false, canCollapse = false, liked = false, disliked = false))
                         if (target is SegmentCommentHolder) {
                             SegmentCommentEvents.notifyChanged(viewer ?: client, target, 1, ownComment = sender == null)
@@ -186,9 +187,7 @@ abstract class BaseCommentViewModel(
                 val requestBody: HttpRequestBuilder.() -> Unit = {
                     contentType(ContentType.Application.Json)
                     if (hasVoice) {
-                        header("User-Agent", "com.zhihu.android/Futureve/11.12.0 Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Mobile Safari/537.36")
-                        header("x-api-version", "3.1.8")
-                        applyCommentAppHeaders()
+                        applyZhihuMobileHeaders()
                     }
                     setBody(body)
                 }
@@ -232,29 +231,32 @@ abstract class BaseCommentViewModel(
         }
     }
 
-    var isLikeLoading by mutableStateOf(false)
+    private val pendingLikes = mutableStateSetOf<String>()
+
+    fun isLikePending(commentId: String): Boolean = commentId in pendingLikes
 
     fun toggleLikeComment(
         commentData: DataHolder.Comment,
         environment: ZhihuApiEnvironment,
-        onSuccess: () -> Unit,
+        onFailure: (String) -> Unit,
+        onSuccess: (Boolean) -> Unit,
     ) {
-        if (isLikeLoading) return
-        isLikeLoading = true
-
         val commentId = commentData.id
+        if (!pendingLikes.add(commentId)) return
+        val owner = environment.accountClient
         val newLikeState = !commentData.liked
         viewModelScope.launch {
             try {
                 environment.setCommentLiked(commentId, newLikeState)
-                onSuccess()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                errorText = { DomainStrings.operationFailed(e.message.orEmpty()) }
+                if (owner.isCurrent) onFailure(DomainStrings.operationFailed(e.message.orEmpty()))
+                return@launch
             } finally {
-                isLikeLoading = false
+                pendingLikes.remove(commentId)
             }
+            onSuccess(newLikeState)
         }
     }
 

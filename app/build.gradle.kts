@@ -62,12 +62,10 @@ android {
     productFlavors {
         create("full") {
             dimension = "version"
-            buildConfigField("boolean", "IS_LITE", "false")
         }
         create("lite") {
             dimension = "version"
             isDefault = true
-            buildConfigField("boolean", "IS_LITE", "true")
             applicationIdSuffix = ".lite"
         }
     }
@@ -75,6 +73,12 @@ android {
     androidResources {
         @Suppress("UnstableApiUsage")
         localeFilters += listOf("en", "zh")
+    }
+
+    // 签名块不写入仅 Google 可解密的依赖清单；F-Droid 等第三方源要求关闭。
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     signingConfigs {
@@ -108,7 +112,6 @@ android {
                 "unknown"
             }
         debug {
-            buildConfigField("String", "GIT_HASH", "\"$gitHash\"")
             manifestPlaceholders["zhihuBuildType"] = "debug"
             manifestPlaceholders["zhihuGitHash"] = gitHash
         }
@@ -116,7 +119,6 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            buildConfigField("String", "GIT_HASH", "\"$gitHash\"")
             manifestPlaceholders["zhihuBuildType"] = "release"
             manifestPlaceholders["zhihuGitHash"] = gitHash
             if (signingKey != null) {
@@ -137,7 +139,6 @@ android {
     }
     buildFeatures {
         viewBinding = false
-        buildConfig = true
         compose = true
     }
 
@@ -195,6 +196,7 @@ dependencies {
     implementation(project(":shared-ui-components"))
     implementation(project(":shared-ui-base"))
     implementation(project(":shared-reading"))
+    implementation(project(":shared-updater"))
     implementation(project(":shared-feature-settings"))
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.ktor.client.core.jvm)
@@ -296,14 +298,8 @@ androidComponents {
         }
     }
     onVariants(selector().withFlavor("version" to "lite")) { variant ->
-        // Lite 按需获取 KaTeX，提椠只绘制用户导入的字体。
-        variant.androidResources.ignoreAssetsPatterns.addAll(
-            "com.hrm.latex.fonts.katex.resources",
-            "LeteSansMath-Regular.otf",
-            "LeteSansMath-Regular.tqmath",
-            "LeteSansMath-Bold.otf",
-            "LeteSansMath-Bold.tqmath",
-        )
+        // Lite 按需获取 KaTeX，不随包携带默认字体。
+        variant.androidResources.ignoreAssetsPatterns.add("com.hrm.latex.fonts.katex.resources")
     }
     onVariants(selector().all()) { variant ->
         val flavor = variant.productFlavors.single { it.first == "version" }.second

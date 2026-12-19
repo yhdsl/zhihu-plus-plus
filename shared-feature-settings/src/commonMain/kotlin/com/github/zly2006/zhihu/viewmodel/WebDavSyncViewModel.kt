@@ -27,12 +27,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.zly2006.zhihu.i18n.AccountStrings
 import com.github.zly2006.zhihu.i18n.SettingsStrings
-import com.github.zly2006.zhihu.markdown.CUSTOM_MATH_FONTS_KEY
-import com.github.zly2006.zhihu.markdown.SELECTED_MATH_FONT_KEY
 import com.github.zly2006.zhihu.notification.NotificationSettingsStore
 import com.github.zly2006.zhihu.notification.NotificationType
 import com.github.zly2006.zhihu.platform.SettingValue
 import com.github.zly2006.zhihu.platform.SettingsStore
+import com.github.zly2006.zhihu.ui.subscreens.CUSTOM_MATH_FONTS_KEY
+import com.github.zly2006.zhihu.ui.subscreens.SELECTED_MATH_FONT_KEY
 import com.github.zly2006.zhihu.viewmodel.filter.ContentFilterDatabase
 import com.github.zly2006.zhihu.viewmodel.filter.encodeBlocklistBackup
 import com.github.zly2006.zhihu.viewmodel.filter.importBlocklistBackupFromJsonText
@@ -67,12 +67,16 @@ private const val WEBDAV_URL_KEY = "webdav_url"
 private const val WEBDAV_USERNAME_KEY = "webdav_username"
 private const val WEBDAV_PASSWORD_KEY = "webdav_password"
 
-/** 连接凭据、本机字体引用和旧历史同步进度不参与设置备份，恢复时也不覆盖。 */
+/** 连接凭据、本机字体引用、旧渲染器选项和历史同步进度不参与设置备份，恢复时也不覆盖。 */
 private fun isLocalOnlySettingKey(key: String) =
     key.startsWith("webdav") ||
         key == "githubToken" ||
         key == CUSTOM_MATH_FONTS_KEY ||
         key == SELECTED_MATH_FONT_KEY ||
+        key == "tiqian_markdown" ||
+        key == "tiqian_math_font" ||
+        key == "duo3_tiqian_markdown" ||
+        key == "duo3_tiqian_math_font" ||
         key == "lastRemoteHistorySync" ||
         key == "remoteHistoryReadTime"
 
@@ -165,7 +169,7 @@ class WebDavSyncViewModel(
             if (!url.text.contentEquals(raw)) return@withMutableSnapshot
             url.edit { replace(0, length, parsed.url) }
             if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) {
-                /** 撤销不能把已拆分的凭据恢复到明文地址栏。 */
+                // 撤销不能把已拆分的凭据恢复到明文地址栏。
                 url.undoState.clearHistory()
             }
             if (parsed.username.isNotEmpty() && !username.text.contentEquals(parsed.username)) {
@@ -274,7 +278,7 @@ class WebDavSyncViewModel(
         }
         if (backup != null) {
             val entries = backup.entries.filterKeys { !isLocalOnlySettingKey(it) }
-            settings.restore(entries)
+            settings.putAll(entries)
             backup.notifications?.let { notifications ->
                 notificationSettings.setAutoMarkAsReadEnabled(notifications.autoMarkAsRead)
                 notificationSettings.setUnreadBadgeEnabled(notifications.unreadBadge)

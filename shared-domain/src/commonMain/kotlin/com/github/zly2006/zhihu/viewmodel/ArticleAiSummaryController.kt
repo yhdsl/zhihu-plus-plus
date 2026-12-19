@@ -17,6 +17,9 @@
 
 package com.github.zly2006.zhihu.viewmodel
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.github.zly2006.zhihu.data.ZhihuJson
 import com.github.zly2006.zhihu.i18n.DomainStrings
 import com.github.zly2006.zhihu.navigation.Article
@@ -33,7 +36,6 @@ import com.github.zly2006.zhihu.util.serializeZhidaSummaryRequest
 import com.github.zly2006.zhihu.util.signZhihuFetchRequest
 import io.ktor.client.HttpClient
 import io.ktor.client.request.accept
-import io.ktor.client.request.header
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
@@ -53,31 +55,30 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlin.reflect.KMutableProperty0
 
-internal class ArticleAiSummaryController(
+class ArticleAiSummaryController internal constructor(
     private val article: Article,
     private val httpClient: HttpClient?,
     private val scope: () -> CoroutineScope,
     private val readTitle: () -> String,
-    aiSummaryTextState: KMutableProperty0<String>,
-    aiSummaryErrorState: KMutableProperty0<(() -> String)?>,
-    aiSummaryLoadingState: KMutableProperty0<Boolean>,
 ) {
-    private var aiSummaryText by aiSummaryTextState
-    private var aiSummaryError by aiSummaryErrorState
-    private var aiSummaryLoading by aiSummaryLoadingState
-    private var aiSummaryJob: Job? = null
+    var text by mutableStateOf("")
+        private set
+    private var errorText by mutableStateOf<(() -> String)?>(null)
+    val errorMessage: String? get() = errorText?.invoke()
+    var loading by mutableStateOf(false)
+        private set
+    private var activeJob: Job? = null
 
-    fun requestAiSummary(environment: ZhihuApiEnvironment) {
+    fun request(environment: ZhihuApiEnvironment) {
         if (httpClient == null) {
-            aiSummaryError = { DomainStrings.summaryNoClient }
+            errorText = { DomainStrings.summaryNoClient }
             return
         }
         val owner = httpClient
         val account = environment.accountClient
-        aiSummaryJob?.cancel()
-        aiSummaryJob = scope().launch(start = CoroutineStart.LAZY) {
+        activeJob?.cancel()
+        activeJob = scope().launch(start = CoroutineStart.LAZY) {
             val requestJob = currentCoroutineContext().job
 
             fun ensureCurrentOwner() {
@@ -89,9 +90,9 @@ internal class ArticleAiSummaryController(
 
             try {
                 ensureCurrentOwner()
-                aiSummaryLoading = true
-                aiSummaryError = null
-                aiSummaryText = ""
+                loading = true
+                errorText = null
+                text = ""
                 val contentType = when (article.type) {
                     ArticleType.Answer -> "answer"
                     ArticleType.Article -> "article"
@@ -107,7 +108,6 @@ internal class ArticleAiSummaryController(
                         .preparePost("https://www.zhihu.com/ai_ingress/stream/completion") {
                             accept(ContentType.Text.EventStream)
                             contentType(ContentType.Application.Json)
-                            header("x-xsrftoken", cookies["_xsrf"].orEmpty())
                             setBody(serializeZhidaSummaryRequest(request))
                             signZhihuFetchRequest(cookies)
                         }.execute { response ->
@@ -132,18 +132,23 @@ internal class ArticleAiSummaryController(
                                         val answer = decodeZhidaAnswerData(payload.data) ?: return
                                         if (answer.summary.isBlank()) return
                                         seenAnswerEvent = true
-                                        aiSummaryText = if (answer.delta) {
-                                            mergeSummaryChunk(aiSummaryText, answer.summary)
+                                        text = if (answer.delta) {
+                                            mergeSummaryChunk(text, answer.summary)
                                         } else {
                                             answer.summary
                                         }
                                     }
+
                                     "error" -> {
                                         val message = decodeZhidaStreamErrorMessage(payload.data)
                                         throw DisplayFailure { message ?: DomainStrings.summaryFailed }
                                     }
-                                    "end" -> streamEnded = true
-                                    else -> Unit
+
+                                    "end" -> {
+                                        streamEnded = true
+                                    }
+
+                                    else -> {}
                                 }
                             }
 
@@ -161,15 +166,19 @@ internal class ArticleAiSummaryController(
                                     line.startsWith("event:") -> {
                                         frameEvent = line.substringAfter("event:").trim()
                                     }
+
                                     line.startsWith("data:") -> {
                                         frameDataLines += line.substringAfter("data:")
                                     }
+
                                     line.isBlank() -> {
                                         flushFrame()
                                         frameEvent = null
                                     }
-                                    line.startsWith(":") -> Unit
-                                    else -> Unit
+
+                                    line.startsWith(":") -> {}
+
+                                    else -> {}
                                 }
                             }
 
@@ -178,8 +187,8 @@ internal class ArticleAiSummaryController(
                                 flushFrame()
                             }
 
-                            if (!seenAnswerEvent || aiSummaryText.isBlank()) {
-                                aiSummaryError = { DomainStrings.summaryEmpty }
+                            if (!seenAnswerEvent || text.isBlank()) {
+                                errorText = { DomainStrings.summaryEmpty }
                             }
                         }
                 }
@@ -188,21 +197,21 @@ internal class ArticleAiSummaryController(
             } catch (e: Exception) {
                 ensureCurrentOwner()
                 AppLog.e("ArticleViewModel", "Failed to summarize article", e)
-                aiSummaryError = { e.message ?: DomainStrings.summaryFailed }
+                errorText = { e.message ?: DomainStrings.summaryFailed }
             } finally {
-                if (aiSummaryJob === requestJob) {
-                    aiSummaryJob = null
-                    aiSummaryLoading = false
+                if (activeJob === requestJob) {
+                    activeJob = null
+                    loading = false
                 }
             }
         }
-        aiSummaryJob?.start()
+        activeJob?.start()
     }
 
-    fun cancelAiSummary() {
-        aiSummaryJob?.cancel()
-        aiSummaryJob = null
-        aiSummaryLoading = false
+    fun cancel() {
+        activeJob?.cancel()
+        activeJob = null
+        loading = false
     }
 
     private fun parseSummaryErrorMessage(responseBody: String): String? = runCatching {

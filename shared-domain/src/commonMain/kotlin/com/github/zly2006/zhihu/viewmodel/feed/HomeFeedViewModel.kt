@@ -83,15 +83,21 @@ suspend fun resolveFeedQuestionAuthorInfo(
     }
 
     val questionDestination = when (val raw = feedItem.raw) {
-        is DataHolder.Question -> return raw.author.let { Pair(it.id, it.name) }
+        is DataHolder.Question -> {
+            return raw.author.let { Pair(it.id, it.name) }
+        }
+
         is DataHolder.Answer -> {
             raw.question.author?.let { return Pair(it.id, it.name) }
             Question(questionId = raw.question.id, title = raw.question.title)
         }
-        else -> when (val target = feedItem.feed?.target) {
-            is Feed.AnswerTarget -> Question(questionId = target.question.id, title = target.question.title)
-            is Feed.QuestionTarget -> Question(questionId = target.id, title = target.title)
-            else -> null
+
+        else -> {
+            when (val target = feedItem.feed?.target) {
+                is Feed.AnswerTarget -> Question(questionId = target.question.id, title = target.question.title)
+                is Feed.QuestionTarget -> Question(questionId = target.id, title = target.title)
+                else -> null
+            }
         }
     } ?: return null
 
@@ -151,9 +157,10 @@ interface HomeFeedInteractionViewModel {
 class HomeFeedViewModel(
     settings: SettingsStore,
     database: ContentFilterDatabase,
-    val mode: RecommendationMode = RecommendationMode.WEB,
+    val mode: RecommendationMode,
+    useAccountForFeed: Boolean,
     captureDiagnostics: Boolean = false,
-) : HomeFeedStateViewModel(settings, database, captureDiagnostics),
+) : HomeFeedStateViewModel(settings, database, useAccountForFeed, captureDiagnostics),
     HomeFeedInteractionViewModel {
     private class PendingPage(
         val page: HomeFeedPage,
@@ -174,9 +181,9 @@ class HomeFeedViewModel(
     }
 
     private val sources = when (mode) {
-        RecommendationMode.WEB -> listOf(SourceState(WebHomeFeedSource))
+        RecommendationMode.WEB -> listOf(SourceState(WebHomeFeedSource(asGuest = !useAccountForFeed)))
         RecommendationMode.ANDROID -> listOf(SourceState(MobileHomeFeedSource))
-        RecommendationMode.MIXED -> listOf(SourceState(MobileHomeFeedSource), SourceState(WebHomeFeedSource))
+        RecommendationMode.MIXED -> listOf(SourceState(MobileHomeFeedSource), SourceState(WebHomeFeedSource(asGuest = false)))
         RecommendationMode.LOCAL -> error("Local recommendations have their own loader")
     }
     private val reportedTouchedItems = hashSetOf<Pair<String, String>>()
@@ -224,7 +231,7 @@ class HomeFeedViewModel(
         val generation = pageGeneration
         val client = environment.httpClient()
         sourceClient = client
-        if (mode != RecommendationMode.ANDROID) markItemsAsTouched(environment)
+        if (useAccountForFeed && mode != RecommendationMode.ANDROID) markItemsAsTouched(environment)
         if (!requestIsCurrent(environment, generation, client)) return
         val failedSources = sources.filter { it.failure != null }
         val requestedSources = failedSources.ifEmpty { sources.filter { it.paging?.isEnd != true } }
@@ -298,7 +305,7 @@ class HomeFeedViewModel(
     override fun onUiContentClick(environment: ZhihuApiEnvironment, feed: Feed) {
         viewModelScope.launch(Dispatchers.Default) {
             try {
-                if (environment.isLoggedIn) {
+                if (useAccountForFeed && environment.isLoggedIn) {
                     val payloadItem = when (val target = feed.target) {
                         is Feed.AnswerTarget -> listOf("answer", target.id.toString(), "read")
                         is Feed.ArticleTarget -> listOf("article", target.id.toString(), "read")

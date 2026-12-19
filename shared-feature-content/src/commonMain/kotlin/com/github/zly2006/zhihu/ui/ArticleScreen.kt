@@ -18,6 +18,7 @@
 package com.github.zly2006.zhihu.ui
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -79,11 +81,6 @@ import com.github.zly2006.zhihu.markdown.rememberMarkdownSearchState
 import com.github.zly2006.zhihu.navigation.Article
 import com.github.zly2006.zhihu.navigation.ArticleType
 import com.github.zly2006.zhihu.navigation.LocalNavigator
-import com.github.zly2006.zhihu.platform.defaultAnswerSwitchMode
-import com.github.zly2006.zhihu.platform.isAnswerSwipeSupported
-import com.github.zly2006.zhihu.platform.isArticleHtmlExportSupported
-import com.github.zly2006.zhihu.platform.isArticleImageExportSupported
-import com.github.zly2006.zhihu.platform.isArticlePdfExportSupported
 import com.github.zly2006.zhihu.runtime.account.rememberZhihuAccountStore
 import com.github.zly2006.zhihu.runtime.environment.rememberPageEnvironment
 import com.github.zly2006.zhihu.runtime.platform.rememberSettingsStore
@@ -100,15 +97,14 @@ import com.github.zly2006.zhihu.ui.article.rememberArticleTopBarState
 import com.github.zly2006.zhihu.ui.article.rememberBottomBarAvoidingBringIntoViewSpec
 import com.github.zly2006.zhihu.ui.comments.CommentPanel
 import com.github.zly2006.zhihu.ui.comments.CommentPanelTarget
-import com.github.zly2006.zhihu.ui.components.ANSWER_SWITCH_SENSITIVITY_PREFERENCE_KEY
 import com.github.zly2006.zhihu.ui.components.AnswerHorizontalOverscroll
 import com.github.zly2006.zhihu.ui.components.AnswerVerticalOverscroll
 import com.github.zly2006.zhihu.ui.components.AppDimens
 import com.github.zly2006.zhihu.ui.components.AppIcon
+import com.github.zly2006.zhihu.ui.components.AppLinearProgressIndeterminate
 import com.github.zly2006.zhihu.ui.components.AppPullToRefreshBox
 import com.github.zly2006.zhihu.ui.components.AppSpinner
 import com.github.zly2006.zhihu.ui.components.CollectionDialogComponent
-import com.github.zly2006.zhihu.ui.components.DEFAULT_ANSWER_SWITCH_SENSITIVITY
 import com.github.zly2006.zhihu.ui.components.DraggableRefreshButton
 import com.github.zly2006.zhihu.ui.components.ExportDialogComponent
 import com.github.zly2006.zhihu.ui.components.ListNavigationButton
@@ -118,7 +114,6 @@ import com.github.zly2006.zhihu.ui.components.VerticalReadingProgressBar
 import com.github.zly2006.zhihu.ui.components.VotersSheet
 import com.github.zly2006.zhihu.ui.components.floatingControlTouchSize
 import com.github.zly2006.zhihu.ui.components.listFloatingControlsEnabled
-import com.github.zly2006.zhihu.ui.components.normalizedAnswerSwitchSensitivity
 import com.github.zly2006.zhihu.ui.components.rememberAppPageTitleBarScrollState
 import com.github.zly2006.zhihu.ui.components.rememberFloatingControlScale
 import com.github.zly2006.zhihu.ui.components.rememberPageTurnTarget
@@ -126,15 +121,14 @@ import com.github.zly2006.zhihu.ui.components.settingSkinIsMiuix
 import com.github.zly2006.zhihu.ui.navigation.LocalAppNavEntry
 import com.github.zly2006.zhihu.ui.platform.PlatformBackHandler
 import com.github.zly2006.zhihu.ui.state.AccountLaunchedEffect
-import com.github.zly2006.zhihu.ui.subscreens.DEFAULT_PAGE_TURN_SWITCH_ANSWER
-import com.github.zly2006.zhihu.ui.subscreens.PREF_PAGE_TURN_SWITCH_ANSWER
-import com.github.zly2006.zhihu.ui.subscreens.TIQIAN_MARKDOWN_PREFERENCE_KEY
 import com.github.zly2006.zhihu.util.formatCompactCount
 import com.github.zly2006.zhihu.viewmodel.ArticleViewModel
 import com.github.zly2006.zhihu.viewmodel.addReadHistory
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+
+private enum class ArticlePanel { Collection, Summary, Marking, Export }
 
 private val ScrollThresholdDp = 10.dp
 
@@ -173,53 +167,24 @@ fun ArticleScreen(
     val environment = rememberPageEnvironment(allowGuestAccess = false)
     val exportEnvironment = rememberArticleExportEnvironment()
     val accountStore = rememberZhihuAccountStore()
-    val onVote: ((VoteUpState) -> Unit)? = { state -> viewModel.toggleVoteUp(environment, state) }
+    val onVote: (VoteUpState) -> Unit = { state -> viewModel.toggleVoteUp(environment, state) }
     val articleNavHost = LocalArticleNavHost.current
     val articleEntryId = LocalAppNavEntry.current?.id
     val skin = LocalAppSkinTokens.current
     val displayTitle = viewModel.title.ifBlank { article.title.takeUnless { it == "loading..." }.orEmpty() }
-    val hasBody = viewModel.content.isNotBlank() || viewModel.attachment != null
+    val hasBody = viewModel.hasBody
     val awaitingDetail = viewModel.isLoading || (!viewModel.hasLoaded && viewModel.loadError == null)
 
     val visit = viewModel.visit
     val coroutineScope = rememberCoroutineScope()
     val settings = rememberSettingsStore()
-    val isTitleAutoHide by rememberObservedSetting(settings, "titleAutoHide") { getBoolean("titleAutoHide", false) }
-    val autoHideArticleBottomBar by rememberObservedSetting(settings, "autoHideArticleBottomBar") {
-        getBoolean("autoHideArticleBottomBar", true)
-    }
-    val configuredAnswerSwitchMode by rememberObservedSetting(settings, "answerSwitchMode") {
-        getString("answerSwitchMode", defaultAnswerSwitchMode)
-    }
-    val answerSwitchMode = configuredAnswerSwitchMode.takeIf { isAnswerSwipeSupported } ?: "off"
-    val answerSwitchSensitivity by rememberObservedSetting(settings, ANSWER_SWITCH_SENSITIVITY_PREFERENCE_KEY) {
-        normalizedAnswerSwitchSensitivity(getFloat(ANSWER_SWITCH_SENSITIVITY_PREFERENCE_KEY, DEFAULT_ANSWER_SWITCH_SENSITIVITY))
-    }
-    val pinAnswerDate by rememberObservedSetting(settings, "pinAnswerDate") { getBoolean("pinAnswerDate", false) }
-    val buttonSkipAnswer by rememberObservedSetting(settings, "buttonSkipAnswer") { getBoolean("buttonSkipAnswer", true) }
-    val autoHideSkipAnswerButton by rememberObservedSetting(settings, "autoHideSkipAnswerButton") {
-        getBoolean("autoHideSkipAnswerButton", true)
-    }
-    var answerDoubleTapAction by rememberObservedSetting(settings, ANSWER_DOUBLE_TAP_ACTION_PREFERENCE_KEY) {
-        AnswerDoubleTapAction.fromPreference(
-            getString(ANSWER_DOUBLE_TAP_ACTION_PREFERENCE_KEY, AnswerDoubleTapAction.None.preferenceValue),
-        )
-    }
-    val useWebView by rememberObservedSetting(settings, ARTICLE_USE_WEBVIEW_PREFERENCE_KEY) {
-        getBoolean(ARTICLE_USE_WEBVIEW_PREFERENCE_KEY, false)
-    }
-    val legacyWebViewActive = useWebView && isLegacyWebViewSupported
-    val useTiqianMarkdown by rememberObservedSetting(settings, TIQIAN_MARKDOWN_PREFERENCE_KEY) {
-        getBoolean(TIQIAN_MARKDOWN_PREFERENCE_KEY, false)
-    }
-    var contentReady by remember(viewModel.content, legacyWebViewActive, useTiqianMarkdown) { mutableStateOf(false) }
+    var preferences by rememberArticlePreferences(settings)
+    val legacyWebViewActive = preferences.useWebView && isLegacyWebViewSupported
+    var contentReady by remember(viewModel.content, legacyWebViewActive) { mutableStateOf(false) }
     val latestScrollContentReady by rememberUpdatedState(legacyWebViewActive || contentReady)
-    val pageTurnSwitchAnswer by rememberObservedSetting(settings, PREF_PAGE_TURN_SWITCH_ANSWER) {
-        getBoolean(PREF_PAGE_TURN_SWITCH_ANSWER, DEFAULT_PAGE_TURN_SWITCH_ANSWER)
-    }
 
     fun saveAnswerDoubleTapAction(action: AnswerDoubleTapAction) {
-        answerDoubleTapAction = action
+        preferences = preferences.copy(doubleTapAction = action)
         settings.putString(ANSWER_DOUBLE_TAP_ACTION_PREFERENCE_KEY, action.preferenceValue)
     }
     val userMessages = rememberUserMessageSink()
@@ -236,20 +201,17 @@ fun ArticleScreen(
     }
     val latestEffectiveScrollMaxValue by rememberUpdatedState(effectiveScrollMaxValue)
     var showComments by rememberSaveable(article.type, article.id) { mutableStateOf(false) }
-    var showCollectionDialog by remember(viewModel) { mutableStateOf(false) }
+    var panel by remember(viewModel) { mutableStateOf<ArticlePanel?>(null) }
     var showActionsMenu by remember(viewModel) { mutableStateOf(false) }
     var showWebViewLimits by remember { mutableStateOf(false) }
-    var showSummaryDialog by remember(viewModel) { mutableStateOf(false) }
-    var showAigcFlagSheet by remember(viewModel) { mutableStateOf(false) }
-    var showExportDialog by remember(viewModel) { mutableStateOf(false) }
     var showDoubleTapActionDialog by remember { mutableStateOf(false) }
     var showVoters by rememberSaveable(article.type, article.id, viewModel) { mutableStateOf(false) }
-    val markdownSearch = rememberMarkdownSearchState(useTiqianMarkdown, viewModel.content)
+    val markdownSearch = rememberMarkdownSearchState(viewModel.content)
     val contentSearch = remember(article.type, article.id, markdownSearch) { ArticleContentSearchState(markdownSearch) }
     LaunchedEffect(contentSearch) { contentSearch.observeQuery() }
     val topBarState = rememberArticleTopBarState(
         scrollState = scrollState,
-        autoHide = isTitleAutoHide && !contentSearch.visible,
+        autoHide = preferences.titleAutoHide && !contentSearch.visible,
     )
     LaunchedEffect(legacyWebViewActive, contentSearch.visible, contentSearch.requestId, contentSearch.matchCount) {
         if (legacyWebViewActive) {
@@ -260,7 +222,7 @@ fun ArticleScreen(
     }
     val bottomBarState = rememberArticleBottomBarState(
         scrollState = scrollState,
-        autoHide = autoHideArticleBottomBar,
+        autoHide = preferences.autoHideArticleBottomBar,
         scrollDeltaThreshold = with(density) { ScrollThresholdDp.toPx() },
         showSlot = articleNavHost == null || articleNavHost.top is Article,
         navigationBarHeightPx = density.run {
@@ -287,16 +249,13 @@ fun ArticleScreen(
         )
     }
     val isAnswer = article.type == ArticleType.Answer
-    val usesVerticalAnswerSwitch = isAnswer && answerSwitchMode == "vertical"
+    val usesVerticalAnswerSwitch = isAnswer && preferences.answerSwitchMode == "vertical"
     var showSegmentComments by remember { mutableStateOf(false) }
     val pageTurnActive = !legacyWebViewActive &&
         !showComments &&
         !showSegmentComments &&
-        !showCollectionDialog &&
+        panel == null &&
         !showActionsMenu &&
-        !showSummaryDialog &&
-        !showAigcFlagSheet &&
-        !showExportDialog &&
         !showDoubleTapActionDialog &&
         !showVoters
     val scrollBehavior = rememberAppPageTitleBarScrollState()
@@ -305,9 +264,9 @@ fun ArticleScreen(
         enabled = pageTurnActive,
         maxScrollValue = effectiveScrollMaxValue,
         onPageUpAtStart = (answerNavigationState::navigateToPrevious)
-            .takeIf { article.type == ArticleType.Answer && pageTurnSwitchAnswer },
+            .takeIf { article.type == ArticleType.Answer && preferences.pageTurnSwitchAnswer },
         onPageDownAtEnd = (answerNavigationState::navigateToNext)
-            .takeIf { article.type == ArticleType.Answer && pageTurnSwitchAnswer },
+            .takeIf { article.type == ArticleType.Answer && preferences.pageTurnSwitchAnswer },
         titleBarScrollState = if (isImmersiveMode) null else scrollBehavior,
         showFabInViewport = true,
     )
@@ -325,8 +284,15 @@ fun ArticleScreen(
             }
         }
     }
-    val updateReadingPlayerOverlayOffset = remember(readingPlayerOverlayOffsetState, readingPlayerOverlayRouteId) {
+    val previewVisible = remember(viewModel, usesVerticalAnswerSwitch) { mutableStateOf(false) }
+    val controlsAlpha by animateFloatAsState(
+        targetValue = if (previewVisible.value) 0f else 1f,
+        animationSpec = if (previewVisible.value) snap() else tween(160),
+        label = "readerControlsAlpha",
+    )
+    val updateAnswerOverscroll = remember(previewVisible, readingPlayerOverlayOffsetState, readingPlayerOverlayRouteId) {
         { offsetPx: Float ->
+            previewVisible.value = offsetPx != 0f
             readingPlayerOverlayOffsetState?.update(readingPlayerOverlayRouteId, offsetPx)
             Unit
         }
@@ -345,32 +311,42 @@ fun ArticleScreen(
     }
 
     fun upVoteFromDoubleTap() {
-        if (onVote == null) {
-            userMessages.showShortMessage(ContentStrings.webVotingReadOnly)
-            return
-        }
         hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
         if (viewModel.voteUpState != VoteUpState.Up) onVote(VoteUpState.Up)
     }
 
     fun performAnswerDoubleTapAction(action: AnswerDoubleTapAction) {
         when (action) {
-            AnswerDoubleTapAction.None -> Unit
-            AnswerDoubleTapAction.Ask -> showDoubleTapActionDialog = true
-            AnswerDoubleTapAction.VoteUp -> upVoteFromDoubleTap()
+            AnswerDoubleTapAction.None -> {}
+
+            AnswerDoubleTapAction.Ask -> {
+                showDoubleTapActionDialog = true
+            }
+
+            AnswerDoubleTapAction.VoteUp -> {
+                upVoteFromDoubleTap()
+            }
+
             AnswerDoubleTapAction.OpenComments -> {
                 hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
                 showComments = true
             }
+
             AnswerDoubleTapAction.ToggleImmersive -> {
                 isImmersiveMode = !isImmersiveMode
             }
-            AnswerDoubleTapAction.JumpToTop -> coroutineScope.launch {
-                scrollState.scrollTo(0)
+
+            AnswerDoubleTapAction.JumpToTop -> {
+                coroutineScope.launch {
+                    scrollState.scrollTo(0)
+                }
             }
-            AnswerDoubleTapAction.JumpToBottom -> coroutineScope.launch {
-                if (latestEffectiveScrollMaxValue != Int.MAX_VALUE) {
-                    scrollState.scrollTo(latestEffectiveScrollMaxValue)
+
+            AnswerDoubleTapAction.JumpToBottom -> {
+                coroutineScope.launch {
+                    if (latestEffectiveScrollMaxValue != Int.MAX_VALUE) {
+                        scrollState.scrollTo(latestEffectiveScrollMaxValue)
+                    }
                 }
             }
         }
@@ -378,11 +354,11 @@ fun ArticleScreen(
 
     fun handleAnswerDoubleTap() {
         if (article.type != ArticleType.Answer) return
-        performAnswerDoubleTapAction(answerDoubleTapAction)
+        performAnswerDoubleTapAction(preferences.doubleTapAction)
     }
 
     val onBodyDoubleTap by rememberUpdatedState(::handleAnswerDoubleTap)
-    val answerDoubleTapModifier = if (isAnswer && !legacyWebViewActive && answerDoubleTapAction != AnswerDoubleTapAction.None) {
+    val answerDoubleTapModifier = if (isAnswer && !legacyWebViewActive && preferences.doubleTapAction != AnswerDoubleTapAction.None) {
         Modifier.pointerInput(Unit) { detectTapGestures(onDoubleTap = { onBodyDoubleTap() }) }
     } else {
         Modifier
@@ -398,11 +374,12 @@ fun ArticleScreen(
             visit.scrollSynchronized = true
         }
     }
+    val markingEnabled by rememberUpdatedState(preferences.aigcMarkingEnabled)
     LaunchedEffect(scrollState, viewModel, environment) {
         snapshotFlow { scrollState.value }.collectLatest { currentScroll ->
-            viewModel.updateAigcReadProgress(currentScroll, latestEffectiveScrollMaxValue)
-            viewModel.syncAigcReadEventIfEligible(environment)
-            if (visit.scrollSynchronized && latestScrollContentReady && (viewModel.content.isNotBlank() || viewModel.attachment != null)) {
+            viewModel.aigc.updateReadProgress(currentScroll, latestEffectiveScrollMaxValue)
+            if (markingEnabled) viewModel.aigc.syncReadIfEligible(environment)
+            if (visit.scrollSynchronized && latestScrollContentReady && viewModel.hasBody) {
                 visit.scrollY = currentScroll
             }
         }
@@ -421,28 +398,30 @@ fun ArticleScreen(
         if (needsLoad) {
             viewModel.loadArticle(environment)
             viewModel.loadCollections(environment)
-            viewModel.loadAigcFlagStatus(environment)
+            viewModel.aigc.loadFlagStatus(environment)
         }
     }
 
     AccountLaunchedEffect(viewModel, article.type, article.id, viewModel.content, environment) {
         if (viewModel.content.isNotBlank()) {
-            viewModel.updateAigcReadProgress(scrollState.value, latestEffectiveScrollMaxValue)
+            viewModel.aigc.updateReadProgress(scrollState.value, latestEffectiveScrollMaxValue)
             delay(15_000)
-            viewModel.updateAigcReadProgress(scrollState.value, latestEffectiveScrollMaxValue)
-            viewModel.syncAigcReadEventIfEligible(environment)
+            viewModel.aigc.updateReadProgress(scrollState.value, latestEffectiveScrollMaxValue)
+            if (markingEnabled) viewModel.aigc.syncReadIfEligible(environment)
         }
     }
     LaunchedEffect(viewModel, scrollState, viewModel.content) {
         snapshotFlow { effectiveScrollMaxValue }.collectLatest { maxValue ->
             if (viewModel.content.isNotBlank()) {
-                viewModel.updateAigcReadProgress(scrollState.value, maxValue)
+                viewModel.aigc.updateReadProgress(scrollState.value, maxValue)
             }
         }
     }
 
+    val surface = if (settingSkinIsMiuix()) skin.surface else MaterialTheme.colorScheme.background
+
     @Composable
-    fun MainContent() {
+    fun MainContent(bodyViewport: (@Composable (PaddingValues, @Composable () -> Unit) -> Unit)? = null) {
         CompositionLocalProvider(LocalOnSegmentCommentsVisibleChange provides { showSegmentComments = it }) {
             ArticleMainContent(
                 article = article,
@@ -457,9 +436,8 @@ fun ArticleScreen(
                 hasBody = hasBody,
                 awaitingDetail = awaitingDetail,
                 scrollState = scrollState,
-                pinAnswerDate = pinAnswerDate,
+                pinAnswerDate = preferences.pinAnswerDate,
                 legacyWebViewActive = legacyWebViewActive,
-                useTiqianMarkdown = useTiqianMarkdown,
                 userMessages = userMessages,
                 onTitleDoubleClick = {
                     coroutineScope.launch {
@@ -468,14 +446,14 @@ fun ArticleScreen(
                     }
                 },
                 onShowComments = { showComments = true },
-                onShowCollectionDialog = { showCollectionDialog = true },
+                onShowCollectionDialog = { panel = ArticlePanel.Collection },
                 showActionsMenu = showActionsMenu,
                 onActionsMenuVisibilityChange = { showActionsMenu = it },
                 showWebViewLimits = showWebViewLimits,
                 onWebViewLimitsVisibilityChange = { showWebViewLimits = it },
-                onShowSummaryDialog = { showSummaryDialog = true },
-                onShowAigcFlagSheet = { showAigcFlagSheet = true },
-                onShowExportDialog = { showExportDialog = true },
+                onShowSummaryDialog = { panel = ArticlePanel.Summary },
+                onShowAigcFlagSheet = { panel = ArticlePanel.Marking },
+                onShowExportDialog = { panel = ArticlePanel.Export },
                 onShowVoters = { showVoters = true },
                 markdownSearch = markdownSearch,
                 contentSearch = contentSearch,
@@ -494,6 +472,7 @@ fun ArticleScreen(
                 },
                 answerDoubleTapModifier = answerDoubleTapModifier,
                 onAnswerDoubleTap = ::handleAnswerDoubleTap,
+                bodyViewport = bodyViewport,
             )
         }
     }
@@ -501,9 +480,7 @@ fun ArticleScreen(
     val nav = answerNavigationState.answerNavigator
     val canRefreshArticle = viewModel.httpClient != null && !legacyWebViewActive
     val refreshArticleEnabled = !viewModel.isLoading && !viewModel.isLoadingFullContent
-    val refreshArticle = {
-        if (!viewModel.isLoading && !viewModel.isLoadingFullContent) viewModel.loadArticle(environment)
-    }
+    val refreshArticle = { viewModel.loadArticle(environment, manual = true) }
     if (canRefreshArticle && !showActionsMenu) RegisterRefreshShortcut(refreshArticle)
 
     @Composable
@@ -511,15 +488,17 @@ fun ArticleScreen(
         if (!canRefreshArticle) {
             MainContent()
         } else {
-            AppPullToRefreshBox(
-                isRefreshing = viewModel.isLoading && hasBody,
-                refreshEnabled = refreshArticleEnabled,
-                onRefresh = refreshArticle,
-                showRefreshButton = false,
-                registerKeyboardRefresh = false,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = if (isImmersiveMode) 0.dp else with(density) { topBarState.heightPx.toDp() }),
-            ) { MainContent() }
+            MainContent { padding, body ->
+                AppPullToRefreshBox(
+                    isRefreshing = viewModel.isRefreshing,
+                    refreshEnabled = refreshArticleEnabled,
+                    onRefresh = refreshArticle,
+                    showRefreshButton = false,
+                    registerKeyboardRefresh = false,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = padding,
+                ) { body() }
+            }
         }
     }
     val direction = LocalLayoutDirection.current
@@ -537,7 +516,7 @@ fun ArticleScreen(
     val floatingInsets = floatingInsets(bottomBarState.visibleHeightPx)
     // 翻页按钮按完整底栏高度避让，底栏自动隐藏时位置保持不变。
     val pageTurnInsets = floatingInsets(bottomBarState.heightPx)
-    val hasNextAnswerButton = isAnswer && buttonSkipAnswer && !isImmersiveMode
+    val hasNextAnswerButton = isAnswer && preferences.buttonSkipAnswer && !isImmersiveMode
     val hasListNavigationButton = !legacyWebViewActive && !isImmersiveMode && listFloatingControlsEnabled()
     val floatingTouchSize = floatingControlTouchSize(rememberFloatingControlScale())
     val navigationBottomGap = if (hasNextAnswerButton) floatingTouchSize + AppDimens.Space8 else 0.dp
@@ -553,7 +532,6 @@ fun ArticleScreen(
         if (trailingControlsHeight > 0.dp) floatingInsets.calculateBottomPadding() + AppDimens.Space16 + trailingControlsHeight + AppDimens.Space8 else 0.dp,
     )
 
-    val surface = if (settingSkinIsMiuix()) skin.surface else MaterialTheme.colorScheme.background
     Box(
         modifier = Modifier.fillMaxSize().background(surface),
         contentAlignment = Alignment.TopCenter,
@@ -563,21 +541,27 @@ fun ArticleScreen(
                 .fillMaxSize()
                 .testTag("article_screen_root"),
         ) {
-            if (article.type == ArticleType.Answer && answerSwitchMode == "vertical") {
-                AnswerVerticalOverscroll(
-                    previousAnswer = nav?.previousAnswer?.takeIf { !showActionsMenu },
-                    nextAnswer = nav?.nextAnswer?.takeIf { !showActionsMenu },
-                    onNavigatePrevious = answerNavigationState::navigateToPrevious,
-                    onNavigateNext = answerNavigationState::navigateToNext,
-                    isAtTop = { scrollState.value == 0 },
-                    isAtBottom = { scrollState.value >= effectiveScrollMaxValue },
-                    scrollState = scrollState,
-                    answerSwitchSensitivity = answerSwitchSensitivity,
-                    onOverscrollOffsetChange = updateReadingPlayerOverlayOffset,
-                ) {
-                    MainContent()
+            if (usesVerticalAnswerSwitch) {
+                MainContent { padding, body ->
+                    AnswerVerticalOverscroll(
+                        previousAnswer = nav?.previousAnswer?.takeIf { !showActionsMenu },
+                        nextAnswer = nav?.nextAnswer?.takeIf { !showActionsMenu },
+                        onNavigatePrevious = answerNavigationState::navigateToPrevious,
+                        onNavigateNext = answerNavigationState::navigateToNext,
+                        isAtTop = { scrollState.value == 0 },
+                        isAtBottom = { scrollState.value >= effectiveScrollMaxValue },
+                        scrollState = scrollState,
+                        viewportPadding = padding,
+                        containerColor = surface,
+                        answerSwitchSensitivity = preferences.answerSwitchSensitivity,
+                        onOverscrollOffsetChange = updateAnswerOverscroll,
+                        content = body,
+                    )
+                    if (viewModel.isRefreshing) {
+                        AppLinearProgressIndeterminate(Modifier.padding(padding).fillMaxWidth())
+                    }
                 }
-            } else if (article.type == ArticleType.Answer && answerSwitchMode == "horizontal") {
+            } else if (isAnswer && preferences.answerSwitchMode == "horizontal") {
                 AnswerHorizontalOverscroll(
                     canGoPrevious = nav?.previousAnswer != null,
                     canGoNext = nav?.nextAnswer != null,
@@ -589,7 +573,7 @@ fun ArticleScreen(
                     nextContent = nav?.nextAnswer?.let { cached ->
                         { CachedAnswerPreview(cached) }
                     },
-                    answerSwitchSensitivity = answerSwitchSensitivity,
+                    answerSwitchSensitivity = preferences.answerSwitchSensitivity,
                 ) {
                     RefreshableContent()
                 }
@@ -597,6 +581,8 @@ fun ArticleScreen(
                 RefreshableContent()
             }
 
+            // 拖动与回弹期间立即移除触区；正文归位后再淡入，不拦截预览手势。
+            val showReaderFloatingControls = !previewVisible.value
             ListNavigationButton(
                 scrollState = scrollState,
                 // 详情加载也涵盖初始化，不能当作浮钮的手动刷新状态。
@@ -604,8 +590,8 @@ fun ArticleScreen(
                 refreshEnabled = canRefreshArticle && refreshArticleEnabled,
                 showRefreshButton = canRefreshArticle,
                 onRefresh = refreshArticle,
-                modifier = Modifier.padding(floatingInsets),
-                floatingControlsEnabled = hasListNavigationButton,
+                modifier = Modifier.padding(floatingInsets).graphicsLayer { alpha = controlsAlpha },
+                floatingControlsEnabled = hasListNavigationButton && showReaderFloatingControls,
                 defaultBottomGap = navigationBottomGap,
             )
 
@@ -620,11 +606,13 @@ fun ArticleScreen(
                     ),
             )
 
-            Box(Modifier.matchParentSize().padding(pageTurnInsets)) {
-                PageTurnFab(viewportTarget = pageTurnTarget)
+            if (showReaderFloatingControls) {
+                Box(Modifier.matchParentSize().padding(pageTurnInsets).graphicsLayer { alpha = controlsAlpha }) {
+                    PageTurnFab(viewportTarget = pageTurnTarget)
+                }
             }
             if (hasNextAnswerButton) {
-                val showSkipButton = !autoHideSkipAnswerButton || !bottomBarState.isScrollingUp
+                val showSkipButton = !preferences.autoHideSkipAnswerButton || !bottomBarState.isScrollingUp
                 val skipButtonAlpha by animateFloatAsState(
                     targetValue = if (showSkipButton) 1f else 0f,
                     animationSpec = tween(200),
@@ -644,22 +632,25 @@ fun ArticleScreen(
                         fabClickCount = 0
                     }
                 }
-                val miuix = settingSkinIsMiuix()
-                Box(Modifier.matchParentSize().padding(floatingInsets)) {
-                    DraggableRefreshButton(
-                        modifier = Modifier.graphicsLayer { alpha = skipButtonAlpha },
-                        onClick = { fabClickCount++ },
-                        preferenceName = "buttonSkipAnswer",
-                        initiallyOnLeft = direction == LayoutDirection.Rtl,
-                        shape = if (miuix) CircleShape else null,
-                    ) {
-                        if (answerNavigationState.navigatingToNextAnswer) {
-                            AppSpinner(size = 30.dp)
-                        } else {
-                            AppIcon(
-                                if (miuix) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Filled.SkipNext,
-                                contentDescription = ContentStrings.nextAnswer,
-                            )
+                val skipButtonVisible by remember { derivedStateOf { skipButtonAlpha > 0f } }
+                if (showReaderFloatingControls && skipButtonVisible) {
+                    val miuix = settingSkinIsMiuix()
+                    Box(Modifier.matchParentSize().padding(floatingInsets)) {
+                        DraggableRefreshButton(
+                            modifier = Modifier.graphicsLayer { alpha = skipButtonAlpha * controlsAlpha },
+                            onClick = { fabClickCount++ },
+                            preferenceName = "buttonSkipAnswer",
+                            initiallyOnLeft = direction == LayoutDirection.Rtl,
+                            shape = if (miuix) CircleShape else null,
+                        ) {
+                            if (answerNavigationState.navigatingToNextAnswer) {
+                                AppSpinner(size = 30.dp)
+                            } else {
+                                AppIcon(
+                                    if (miuix) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Filled.SkipNext,
+                                    contentDescription = ContentStrings.nextAnswer,
+                                )
+                            }
                         }
                     }
                 }
@@ -668,16 +659,16 @@ fun ArticleScreen(
     }
 
     ArticleSummarySheet(
-        showDialog = showSummaryDialog,
-        summaryText = viewModel.aiSummaryText,
-        loading = viewModel.aiSummaryLoading,
-        errorMessage = viewModel.aiSummaryError,
+        showDialog = panel == ArticlePanel.Summary,
+        summaryText = viewModel.summary.text,
+        loading = viewModel.summary.loading,
+        errorMessage = viewModel.summary.errorMessage,
         onDismissRequest = {
-            showSummaryDialog = false
-            viewModel.cancelAiSummary()
+            if (panel == ArticlePanel.Summary) panel = null
+            viewModel.summary.cancel()
         },
         onRetryRequest = {
-            viewModel.requestAiSummary(environment)
+            viewModel.summary.request(environment)
         },
     )
 
@@ -686,16 +677,17 @@ fun ArticleScreen(
     }
 
     AigcFlagSheet(
-        showDialog = showAigcFlagSheet,
-        viewModel = viewModel,
-        onDismissRequest = { showAigcFlagSheet = false },
-        onSubmitRequest = { viewModel.submitAigcFlag(environment) },
+        showDialog = panel == ArticlePanel.Marking,
+        enabled = preferences.aigcMarkingEnabled,
+        votes = viewModel.aigc,
+        onDismissRequest = { if (panel == ArticlePanel.Marking) panel = null },
+        onSubmitRequest = { viewModel.aigc.submitFlag(environment) },
     )
 
     key(viewModel) {
         CollectionDialogComponent(
-            showDialog = showCollectionDialog,
-            onDismiss = { showCollectionDialog = false },
+            showDialog = panel == ArticlePanel.Collection,
+            onDismiss = { if (panel == ArticlePanel.Collection) panel = null },
             collections = viewModel.collections,
             onLoadCollections = { viewModel.loadCollections(environment) },
             onToggleFavorite = { collection ->
@@ -720,15 +712,15 @@ fun ArticleScreen(
     VotersSheet(
         show = showVoters && viewModel.httpClient != null,
         title = ContentStrings.answerUpvotes(viewModel.votersTotal, formatCompactCount(viewModel.votersTotal)),
-        voters = viewModel.voters,
-        isLoading = viewModel.votersLoading,
-        isRefreshing = viewModel.votersLoading && viewModel.lastVotersRequestWasFirst && viewModel.voters.isNotEmpty(),
-        errorMessage = viewModel.votersError,
-        canLoadMore = viewModel.votersNextUrl != null,
+        voters = viewModel.voters.items,
+        isLoading = viewModel.voters.loading,
+        isRefreshing = viewModel.voters.refreshing,
+        errorMessage = viewModel.voters.error,
+        canLoadMore = viewModel.voters.canLoadMore,
         onDismissRequest = { showVoters = false },
         onRefresh = { viewModel.loadMoreVoters(environment, reset = true) },
         onLoadMore = { viewModel.loadMoreVoters(environment) },
-        onRetry = { viewModel.loadMoreVoters(environment, reset = viewModel.lastVotersRequestWasFirst) },
+        onRetry = { viewModel.loadMoreVoters(environment, reset = viewModel.voters.firstPage) },
         onNavigate = { person ->
             showVoters = false
             navigator.onNavigate(person)
@@ -736,7 +728,6 @@ fun ArticleScreen(
     )
     if (showDoubleTapActionDialog) {
         ArticleDoubleTapActionSheet(
-            votingEnabled = onVote != null,
             onDismissRequest = { showDoubleTapActionDialog = false },
             onSelect = { action ->
                 showDoubleTapActionDialog = false
@@ -753,25 +744,22 @@ fun ArticleScreen(
         )
     }
     ExportDialogComponent(
-        showDialog = showExportDialog,
-        isHtmlExportSupported = isArticleHtmlExportSupported,
-        isImageExportSupported = isArticleImageExportSupported,
-        isPdfExportSupported = isArticlePdfExportSupported,
-        onDismiss = { showExportDialog = false },
+        showDialog = panel == ArticlePanel.Export,
+        onDismiss = { if (panel == ArticlePanel.Export) panel = null },
         onExportPdf = { includeAppAttribution, onComplete ->
             viewModel.exportToPdf(exportEnvironment, includeAppAttribution, onComplete)
         },
         onExportHtml = { includeAppAttribution, onComplete ->
             viewModel.exportToHtml(exportEnvironment, includeAppAttribution, onComplete)
         },
-        onExportImage = { includeAppAttribution, onComplete ->
-            viewModel.exportToImage(exportEnvironment, includeAppAttribution, onComplete)
+        onExportImage = { includeAppAttribution, width, onComplete ->
+            viewModel.exportToImage(exportEnvironment, includeAppAttribution, width, onComplete)
         },
         onExportMarkdown = {
             viewModel.exportToClipboard(environment)
         },
-        onExportImageWithComments = { commentCount, includeAppAttribution, onComplete ->
-            viewModel.exportToImageWithComments(exportEnvironment, commentCount, includeAppAttribution, onComplete)
+        onExportImageWithComments = { commentCount, includeAppAttribution, width, onComplete ->
+            viewModel.exportToImageWithComments(exportEnvironment, commentCount, includeAppAttribution, width, onComplete)
         },
     )
 }

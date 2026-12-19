@@ -86,14 +86,18 @@ private class DesktopWebPageBrowser(
         web.loadWorker.stateProperty().addListener { _, _, state ->
             if (engine !== web) return@addListener
             when (state) {
-                Worker.State.RUNNING -> if (isWebPageUrl(web.location)) errorMessage = null else web.loadWorker.cancel()
+                Worker.State.RUNNING -> {
+                    if (isWebPageUrl(web.location)) errorMessage = null else web.loadWorker.cancel()
+                }
+
                 Worker.State.FAILED -> {
                     val detail = web.loadWorker.exception
                         ?.localizedMessage
                         .orEmpty()
                     errorMessage = { WidgetsStrings.webLoadFailed(detail) }
                 }
-                else -> Unit
+
+                else -> {}
             }
         }
         engine = web
@@ -108,7 +112,7 @@ private class DesktopWebPageBrowser(
     }
 
     @Composable
-    override fun Content(modifier: Modifier) {
+    override fun Content(modifier: Modifier, openContentLink: (String) -> Boolean) {
         val panel = remember(attempt) { runCatching { JFXPanel() } }
         val target = panel.getOrNull()
         if (target == null) {
@@ -118,12 +122,15 @@ private class DesktopWebPageBrowser(
             }
             return
         }
+        val menuStyle = desktopWebContextMenuStyle()
         DisposableEffect(target) {
             val disposed = AtomicBoolean(false)
             Platform.setImplicitExit(false)
             Platform.runLater {
                 if (disposed.get()) return@runLater
-                runCatching { target.scene = Scene(createView()) }.onFailure {
+                runCatching {
+                    target.scene = Scene(createView()).apply { updateDesktopWebContextMenuStyle(menuStyle) }
+                }.onFailure {
                     releaseEngine()
                     val detail = it.localizedMessage.orEmpty()
                     errorMessage = { WidgetsStrings.webEngineFailed(detail) }
@@ -136,6 +143,9 @@ private class DesktopWebPageBrowser(
                     target.scene = null
                 }
             }
+        }
+        LaunchedEffect(target, menuStyle) {
+            Platform.runLater { target.scene?.updateDesktopWebContextMenuStyle(menuStyle) }
         }
         SwingPanel(factory = { target }, modifier = modifier)
     }

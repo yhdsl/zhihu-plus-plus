@@ -200,7 +200,6 @@ class CollectionContentViewModel(
                 successCount = 0,
                 skippedCount = 0,
                 failedCount = 0,
-                isIndeterminate = true,
             )
             try {
                 val result = withExportAccount(exportEnvironment, expectedHttpClient = environment.httpClient()) {
@@ -214,7 +213,6 @@ class CollectionContentViewModel(
                             successCount = 0,
                             skippedCount = 0,
                             failedCount = 0,
-                            isCompleted = true,
                         )
                         return@withExportAccount null
                     }
@@ -254,7 +252,6 @@ class CollectionContentViewModel(
                     skippedCount = result.skippedCount,
                     failedCount = result.failedCount,
                     currentTitle = "",
-                    isCompleted = true,
                     zipFilePath = result.zipFilePath,
                     delivery = result.delivery,
                 )
@@ -271,7 +268,6 @@ class CollectionContentViewModel(
                     skippedCount = exportDialogState?.skippedCount ?: 0,
                     failedCount = exportDialogState?.failedCount ?: 0,
                     currentTitle = exportDialogState?.currentTitle.orEmpty(),
-                    isCompleted = true,
                     failure = e,
                 )
                 exportEnvironment.handleCollectionExportFailure(e)
@@ -333,12 +329,13 @@ data class CollectionHtmlExportDialogState(
     val skippedCount: Int,
     val failedCount: Int,
     val currentTitle: String = "",
-    val isIndeterminate: Boolean = false,
-    val isCompleted: Boolean = false,
     private val failure: Exception? = null,
     val zipFilePath: String? = null,
     val delivery: ArticleExportResult? = null,
 ) {
+    val isIndeterminate: Boolean get() = phase == CollectionExportPhase.Loading
+    val isCompleted: Boolean get() = phase != CollectionExportPhase.Loading && phase != CollectionExportPhase.Exporting
+
     val phaseText: String
         get() = when (phase) {
             CollectionExportPhase.Loading -> DomainStrings.exportLoading
@@ -349,18 +346,37 @@ data class CollectionHtmlExportDialogState(
         }
     val resultMessage: String?
         get() = when (phase) {
-            CollectionExportPhase.Empty -> DomainStrings.exportEmptyHint
-            CollectionExportPhase.Failed -> failure?.message ?: DomainStrings.unknownError
-            CollectionExportPhase.Complete -> when (val delivered = delivery) {
-                is ArticleExportResult.Completed -> "${DomainStrings.exportTotals(successCount, skippedCount, failedCount)}\n${delivered.completionMessage}"
-                ArticleExportResult.Cancelled -> null
-                null -> if (zipFilePath != null) {
-                    DomainStrings.exportTotals(successCount, skippedCount, failedCount)
-                } else {
-                    DomainStrings.exportNoArticles(skippedCount, failedCount)
+            CollectionExportPhase.Empty -> {
+                DomainStrings.exportEmptyHint
+            }
+
+            CollectionExportPhase.Failed -> {
+                failure?.message ?: DomainStrings.unknownError
+            }
+
+            CollectionExportPhase.Complete -> {
+                when (val delivered = delivery) {
+                    is ArticleExportResult.Completed -> {
+                        "${DomainStrings.exportTotals(successCount, skippedCount, failedCount)}\n${delivered.completionMessage}"
+                    }
+
+                    ArticleExportResult.Cancelled -> {
+                        null
+                    }
+
+                    null -> {
+                        if (zipFilePath != null) {
+                            DomainStrings.exportTotals(successCount, skippedCount, failedCount)
+                        } else {
+                            DomainStrings.exportNoArticles(skippedCount, failedCount)
+                        }
+                    }
                 }
             }
-            else -> null
+
+            else -> {
+                null
+            }
         }
     val progress: Float
         get() = if (totalCount <= 0) 0f else (processedCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)

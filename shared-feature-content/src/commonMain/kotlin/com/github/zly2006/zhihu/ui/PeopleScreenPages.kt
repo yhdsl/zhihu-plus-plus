@@ -138,18 +138,29 @@ internal fun PeopleScreenRegisterReadingQueueSource(
     viewModel: PersonViewModel,
 ) {
     when (page) {
-        0 -> RegisterReadingQueueSource(
-            sourceId = requireNotNull(readingQueueSourceId),
-            items = viewModel.answersFeedModel.allData.map(DataHolder.Answer::toPeopleAnswerDisplayItem),
-        )
-        1 -> RegisterReadingQueueSource(
-            sourceId = requireNotNull(readingQueueSourceId),
-            items = viewModel.articlesFeedModel.allData.map(DataHolder.Article::toPeopleArticleDisplayItem),
-        )
-        5 -> RegisterReadingQueueSource(
-            sourceId = requireNotNull(readingQueueSourceId),
-            items = viewModel.pinsFeedModel.allData.mapNotNull(DataHolder.Pin::toPeoplePinDisplayItem),
-        )
+        PEOPLE_ANSWERS_PAGE -> {
+            RegisterReadingQueueSource(
+                sourceId = requireNotNull(readingQueueSourceId),
+                items = viewModel.answersFeedModel.allData,
+                displayItem = DataHolder.Answer::toPeopleAnswerDisplayItem,
+            )
+        }
+
+        PEOPLE_ARTICLES_PAGE -> {
+            RegisterReadingQueueSource(
+                sourceId = requireNotNull(readingQueueSourceId),
+                items = viewModel.articlesFeedModel.allData,
+                displayItem = DataHolder.Article::toPeopleArticleDisplayItem,
+            )
+        }
+
+        5 -> {
+            RegisterReadingQueueSource(
+                sourceId = requireNotNull(readingQueueSourceId),
+                items = viewModel.pinsFeedModel.allData,
+                displayItem = DataHolder.Pin::toPeoplePinDisplayItem,
+            )
+        }
     }
 }
 
@@ -197,7 +208,7 @@ private fun SortBar(
     }
 }
 
-/** 个人主页的一页，页号依次对应回答、文章、动态、收藏、提问、想法、专栏、粉丝、关注、关注订阅。 */
+/** 个人主页的单页内容；分页次序由人物主页统一定义。 */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun PeopleScreenPage(
@@ -236,7 +247,7 @@ internal fun PeopleScreenPage(
         .scrollable(headerEdgeScroll, Orientation.Vertical, enabled = headerScrollEnabled, reverseDirection = true)
         .then(if (headerScrollEnabled) Modifier.nestedScroll(headerScrollConnection) else Modifier)
         .pageTurnViewportWithGuide(pageTurnTarget)
-    if (page == 2) {
+    if (page == PEOPLE_ACTIVITY_PAGE) {
         PeopleActivityList(
             model = viewModel.activitiesFeedModel,
             environment = paginationEnvironment,
@@ -267,7 +278,7 @@ internal fun PeopleScreenPage(
         scrollState = listState,
     ) { listPadding ->
         when (page) {
-            0 -> {
+            PEOPLE_ANSWERS_PAGE -> {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -306,7 +317,7 @@ internal fun PeopleScreenPage(
                 }
             }
 
-            1 -> {
+            PEOPLE_ARTICLES_PAGE -> {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()

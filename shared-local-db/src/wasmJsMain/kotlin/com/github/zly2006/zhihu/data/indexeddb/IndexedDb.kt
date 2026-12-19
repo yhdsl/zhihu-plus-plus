@@ -179,7 +179,7 @@ internal class IndexedDatabase(
                 } catch (_: Throwable) {
                 }
             }
-            /** 无调度器且仅允许等待 IDB 请求，下一条请求在当前活动事务的浏览器回调内发出。 */
+            // 无调度器且仅允许等待 IDB 请求，下一条请求在当前活动事务的浏览器回调内发出。
             block.startCoroutine(
                 scope,
                 Continuation(EmptyCoroutineContext) { outcome ->
@@ -277,12 +277,16 @@ internal class IndexedTransaction(
 
     suspend fun count(table: Table<*>): Int = checkNotNull(tx.objectStore(table.name).count().await()).toInt()
 
-    suspend fun <T> change(table: TextTable<T>, key: String, transform: (T) -> T?) {
+    suspend fun <T> change(table: TextTable<T>, key: String, ifMissing: T? = null, transform: (T) -> T?) {
         val row = tx
             .objectStore(table.name)
             .index(NATURAL_KEY)
             .get(key)
-            .await() ?: return
+            .await()
+        if (row == null) {
+            if (ifMissing != null) replace(table, ifMissing)
+            return
+        }
         transform(decode(table, row))?.let { put(table, row.key.toULong(16).toLong() xor Long.MIN_VALUE, it, true) }
     }
 

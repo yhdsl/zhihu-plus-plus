@@ -68,7 +68,10 @@ class WebviewActivity : ComponentActivity() {
                 if (intent.action == ACTION_OPEN_ZHIHU_ACCOUNT_WEB && intent.data?.isAccountPage() == true) {
                     AccountWebPage(url, account)
                 } else {
-                    WebPageScreen(url, onClose = ::finish)
+                    WebPageScreen(url, onClose = ::finish) { link, _ ->
+                        startActivity(Intent(Intent.ACTION_VIEW, link.toUri(), this@WebviewActivity, MainActivity::class.java))
+                        finish()
+                    }
                 }
                 AccountVerificationDialogs(
                     client = account,
@@ -136,7 +139,11 @@ class WebviewActivity : ComponentActivity() {
                                         if (uri.isAccountPage() && uri.host != "link.zhihu.com") return false
                                         startActivity(Intent(this@WebviewActivity, WebviewActivity::class.java).setData(destination.url.toUri()))
                                     }
-                                    null -> return true
+
+                                    null -> {
+                                        return true
+                                    }
+
                                     else -> {
                                         startActivity(Intent(Intent.ACTION_VIEW, uri, this@WebviewActivity, MainActivity::class.java))
                                         finish()

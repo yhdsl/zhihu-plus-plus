@@ -51,10 +51,7 @@ fun ImagePreviewTheme(content: @Composable () -> Unit) {
         },
     ) {
         val backdrop = if (useMiuixGlassStyle()) {
-            rememberLayerBackdrop {
-                drawRect(Color.Black)
-                drawContent()
-            }
+            rememberLayerBackdrop(backgroundColor = Color.Black)
         } else {
             null
         }
@@ -71,7 +68,7 @@ fun ImagePreviewToolbar(
     val safeModifier = modifier.windowInsetsPadding(WindowInsets.safeDrawing)
     if (settingSkinIsMiuix()) {
         AppFloatingToolbar(modifier = safeModifier.padding(AppDimens.Space12)) {
-            /** 材质由整组容器绘制，内部按钮只提供点击反馈。 */
+            // 材质由整组容器绘制，内部按钮只提供点击反馈。
             CompositionLocalProvider(LocalAppGlassEnabled provides false) { content() }
         }
     } else {

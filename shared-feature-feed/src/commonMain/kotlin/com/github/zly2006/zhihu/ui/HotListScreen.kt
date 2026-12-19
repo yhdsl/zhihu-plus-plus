@@ -91,17 +91,7 @@ fun HotListScreen(
     }
 
     LaunchedEffect(scrollToTopTrigger, isActive) {
-        val action = topLevelReselectAction(
-            triggerDelta = scrollToTopTrigger - cachedScrollToTopTrigger,
-            isAtTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0,
-        )
-        if (isActive) {
-            when (action) {
-                TopLevelReselectAction.Refresh -> viewModel.refresh(environment)
-                TopLevelReselectAction.ScrollToTop -> listState.animateScrollToItem(0)
-                null -> {}
-            }
-        }
+        if (isActive) listState.handleTabReselect(scrollToTopTrigger - cachedScrollToTopTrigger) { viewModel.refresh(environment) }
         cachedScrollToTopTrigger = scrollToTopTrigger
     }
 
@@ -145,7 +135,7 @@ fun HotListScreen(
                 ),
                 isEnd = { viewModel.isEnd },
                 isLoading = { viewModel.isLoading },
-                initialLoadingContent = { ContentSkeleton(SkeletonLayout.Feed) },
+                initialLoadingContent = { ContentSkeleton(SkeletonLayout.HotList) },
                 loadError = { viewModel.errorMessage },
                 onRetry = { viewModel.retry(environment) },
                 key = { it.stableKey },
@@ -169,7 +159,6 @@ fun HotListScreen(
                     readingQueueSourceId = readingQueueSourceId.takeIf { isActive },
                     thumbnailUrl = entry?.children?.firstOrNull()?.thumbnail,
                     prominentMetadata = metadata,
-                    showMoreMenu = false,
                 )
             }
         }

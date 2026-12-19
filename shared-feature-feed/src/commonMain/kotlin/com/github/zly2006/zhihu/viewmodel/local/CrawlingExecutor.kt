@@ -20,6 +20,7 @@ package com.github.zly2006.zhihu.viewmodel.local
 import com.github.zly2006.zhihu.account.ZhihuAccountStore
 import com.github.zly2006.zhihu.account.accountIdentityKey
 import com.github.zly2006.zhihu.navigation.zhihuQuestionFeedsUrl
+import com.github.zly2006.zhihu.platform.SettingsStore
 import io.ktor.client.call.body
 import io.ktor.http.URLProtocol
 import io.ktor.http.isSuccess
@@ -29,7 +30,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlin.time.Clock
@@ -37,21 +37,24 @@ import kotlin.time.Clock
 class CrawlingExecutor(
     private val dao: LocalContentDao,
     private val accountStore: ZhihuAccountStore,
+    private val settings: SettingsStore,
 ) {
     suspend fun recoverAbandonedTasks() = withContext(Dispatchers.Default) {
-        /** 恢复只能在无活抓取的 OS 锁内进行，不能按执行时长判断。 */
+        // 恢复只能在无活抓取的 OS 锁内进行，不能按执行时长判断。
         withCrawlingLock(dao.databaseFilePath()) { dao.recoverAbandonedTasks() }
     }
 
     suspend fun executeTask(task: CrawlingTask) {
         withContext(Dispatchers.Default) {
             withCrawlingLock(dao.databaseFilePath()) {
+                // 旧首页的调度器可能仍活着，关闭登录推荐后不再领取需登录的任务。
+                if (!settings.getBoolean("loginForRecommendation", true)) return@withCrawlingLock
                 if (task.status != CrawlingStatus.NotStarted || task.executedAt == Long.MAX_VALUE) return@withCrawlingLock
                 /** 代次须严格递增，避免取消后同毫秒重领接受旧快照。 */
                 val executedAt = maxOf(Clock.System.now().toEpochMilliseconds(), (task.executedAt ?: 0L) + 1L)
                 var claimed = false
                 try {
-                    /** 领取提交与归属接收不可被取消打断；网络仍可取消。 */
+                    // 领取提交与归属接收不可被取消打断；网络仍可取消。
                     withContext(NonCancellable) { claimed = dao.claimTask(task.id, task.executedAt, executedAt) == 1 }
                     if (!claimed) return@withCrawlingLock
                     currentCoroutineContext().ensureActive()
@@ -66,7 +69,7 @@ class CrawlingExecutor(
 
                     dao.completeTask(task.id, executedAt, results)
                 } catch (e: CancellationException) {
-                    /** 保留代次并仅释放本次领取，不能复活已完成任务。 */
+                    // 保留代次并仅释放本次领取，不能复活已完成任务。
                     if (claimed) {
                         try {
                             withContext(NonCancellable) { dao.finishTask(task.id, executedAt, CrawlingStatus.NotStarted) }
@@ -106,14 +109,12 @@ class CrawlingExecutor(
     ): List<CrawlingResult> {
         val owner = accountStore.client
         val accountId = owner.load().accountIdentityKey()
-        val feedArray = crawlingFeedArrayForTesting?.invoke(url)
-            ?: owner.withAuthenticatedClient { client, _ ->
-                check(owner.httpClient() === client) { "账号已切换" }
-                val response = owner.get(url) { url { protocol = URLProtocol.HTTPS } }
-                check(accountStore.client === owner) { "账号已切换" }
-                if (response.status.isSuccess()) response.body<JsonObject>()["data"]?.jsonArray else null
-            }
-            ?: JsonArray(emptyList())
+        val feedArray = owner.withAuthenticatedClient { client, _ ->
+            check(owner.httpClient() === client) { "账号已切换" }
+            val response = owner.get(url) { url { protocol = URLProtocol.HTTPS } }
+            check(accountStore.client === owner) { "账号已切换" }
+            if (response.status.isSuccess()) response.body<JsonObject>()["data"]?.jsonArray else null
+        } ?: return emptyList()
         if (accountStore.client !== owner) throw CancellationException("账号已切换")
         return feedArray.mapNotNull { element ->
             try {
@@ -124,5 +125,3 @@ class CrawlingExecutor(
         }
     }
 }
-
-var crawlingFeedArrayForTesting: (suspend (String) -> JsonArray)? = null
